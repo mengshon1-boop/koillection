@@ -176,6 +176,50 @@ class TagTest extends AppTestCase
         $this->assertSame('Frieren', $content[0]['text']);
     }
 
+    public function test_shared_tag_not_deleted_when_removing_unused_tags(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+
+        $sharedTag = TagFactory::createOne(['owner' => $user, 'label' => 'Shared Tag']);
+        $unusedTag1 = TagFactory::createOne(['owner' => $user, 'label' => 'Unused Tag 1']);
+        $unusedTag2 = TagFactory::createOne(['owner' => $user, 'label' => 'Unused Tag 2']);
+
+        $item1 = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'name' => 'Item 1']);
+        $item1->addTag($sharedTag);
+        \Zenstruck\Foundry\Persistence\save($item1);
+
+        $item2 = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'name' => 'Item 2']);
+        $item2->addTag($sharedTag);
+        \Zenstruck\Foundry\Persistence\save($item2);
+
+        TagFactory::assert()->count(3);
+
+        // Act
+        $crawler = $this->client->request(Request::METHOD_GET, '/tags');
+        $crawler->filter('#modal-delete form')->getNode(0)->setAttribute('action', '/tags/delete-unused-tags');
+        $this->client->submitForm('OK');
+
+        // Assert
+        $this->assertResponseIsSuccessful();
+        TagFactory::assert()->count(1);
+        TagFactory::assert()->exists(['label' => 'Shared Tag']);
+
+        $em = $this->client->getContainer()->get('doctrine')->getManager();
+        $em->refresh($item1);
+        $em->refresh($item2);
+
+        $tags1 = $item1->getTags();
+        $tags2 = $item2->getTags();
+
+        $this->assertCount(1, $tags1);
+        $this->assertCount(1, $tags2);
+        $this->assertSame('Shared Tag', $tags1->first()->getLabel());
+        $this->assertSame('Shared Tag', $tags2->first()->getLabel());
+    }
+
     public function test_can_show_item_from_tag(): void
     {
         // Arrange
