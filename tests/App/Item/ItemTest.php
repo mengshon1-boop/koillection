@@ -428,4 +428,57 @@ class ItemTest extends AppTestCase
         $this->assertCount(1, $errors);
         $this->assertSame('"Author" label is used multiple times, all labels must be unique', $errors[0]->getMessage());
     }
+
+    public function test_cannot_edit_item_quantity_below_active_loans(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'quantity' => 5]);
+
+        LoanFactory::createOne(['item' => $item, 'owner' => $user, 'lentTo' => 'Person A']);
+        LoanFactory::createOne(['item' => $item, 'owner' => $user, 'lentTo' => 'Person B']);
+        LoanFactory::assert()->count(2);
+
+        // Act - Try to set quantity to 1 (less than active loans = 2)
+        $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/edit');
+        $this->client->submitForm('Submit', [
+            'item[name]' => $item->getName(),
+            'item[collection]' => $collection->getId(),
+            'item[quantity]' => 1,
+            'item[visibility]' => VisibilityEnum::VISIBILITY_PRIVATE,
+        ]);
+
+        // Assert
+        $this->assertResponseIsSuccessful();
+        \Zenstruck\Foundry\Persistence\refresh($item);
+        $this->assertSame(5, $item->getQuantity());
+    }
+
+    public function test_can_edit_item_quantity_above_active_loans(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'quantity' => 5]);
+
+        LoanFactory::createOne(['item' => $item, 'owner' => $user, 'lentTo' => 'Person A']);
+        LoanFactory::assert()->count(1);
+
+        // Act - Set quantity to 3 (greater than active loans = 1)
+        $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/edit');
+        $this->client->submitForm('Submit', [
+            'item[name]' => $item->getName(),
+            'item[collection]' => $collection->getId(),
+            'item[quantity]' => 3,
+            'item[visibility]' => VisibilityEnum::VISIBILITY_PRIVATE,
+        ]);
+
+        // Assert
+        $this->assertResponseIsSuccessful();
+        \Zenstruck\Foundry\Persistence\refresh($item);
+        $this->assertSame(3, $item->getQuantity());
+    }
 }
