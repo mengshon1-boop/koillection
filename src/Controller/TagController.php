@@ -85,6 +85,7 @@ class TagController extends AbstractController
 
         if ($form->isSubmitted() && $form->isValid()) {
             $managerRegistry->getManager()->flush();
+
             $this->addFlash('notice', $translator->trans('message.tag_edited', ['tag' => $tag->getLabel()]));
 
             return $this->redirectToRoute('app_tag_show', ['id' => $tag->getId()]);
@@ -105,8 +106,10 @@ class TagController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->remove($tag);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $em->remove($tag);
+            $em->flush();
+
             $this->addFlash('notice', $translator->trans('message.tag_deleted', ['tag' => $tag->getLabel()]));
         }
 
@@ -122,14 +125,30 @@ class TagController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $unusedTags = $tagRepository->getUnusedTags();
-            foreach ($unusedTags as $tag) {
-                $managerRegistry->getManager()->remove($tag);
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
+
+            $connection->beginTransaction();
+            try {
+                $unusedTags = $tagRepository->getUnusedTags();
+                $deletedCount = 0;
+
+                foreach ($unusedTags as $tag) {
+                    $tagItems = $tag->getItems();
+                    if ($tagItems->count() === 0) {
+                        $em->remove($tag);
+                        $deletedCount++;
+                    }
+                }
+
+                $em->flush();
+                $connection->commit();
+
+                $this->addFlash('notice', $translator->trans('message.unused_tags_deleted', ['count' => $deletedCount]));
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                throw $e;
             }
-
-            $managerRegistry->getManager()->flush();
-
-            $this->addFlash('notice', $translator->trans('message.unused_tags_deleted', ['count' => \count($unusedTags)]));
         }
 
         return $this->redirectToRoute('app_tag_index');
