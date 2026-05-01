@@ -18,6 +18,7 @@ use App\Repository\ItemRepository;
 use App\Repository\TagRepository;
 use App\Service\ItemNameGuesser;
 use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Component\Asset\Packages;
@@ -29,6 +30,9 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 
 class ItemController extends AbstractController
 {
+    private array $originalItemState = [];
+    private array $originalDataState = [];
+
     #[Route(path: '/items/add', name: 'app_item_add', methods: ['GET', 'POST'])]
     public function add(
         Request $request,
@@ -67,7 +71,6 @@ class ItemController extends AbstractController
             }
         }
 
-        // Preload tags shared by all items in that collection
         $suggestedNames = [];
         if ($request->isMethod('GET')) {
             $item->setTags(new ArrayCollection($tagRepository->findRelatedToCollection($collection)));
@@ -77,16 +80,26 @@ class ItemController extends AbstractController
         $form = $this->createForm(ItemType::class, $item);
         $form->handleRequest($request);
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->persist($item);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
 
-            $this->addFlash('notice', $translator->trans('message.item_added', ['item' => $item->getName()]));
+            $connection->beginTransaction();
+            try {
+                $em->persist($item);
+                $em->flush();
+                $connection->commit();
 
-            if ($request->request->has('save_and_add_another')) {
-                return $this->redirectToRoute('app_item_add', ['collection' => $item->getCollection()->getId()]);
+                $this->addFlash('notice', $translator->trans('message.item_added', ['item' => $item->getName()]));
+
+                if ($request->request->has('save_and_add_another')) {
+                    return $this->redirectToRoute('app_item_add', ['collection' => $item->getCollection()->getId()]);
+                }
+
+                return $this->redirectToRoute('app_collection_show', ['id' => $item->getCollection()->getId()]);
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                throw $e;
             }
-
-            return $this->redirectToRoute('app_collection_show', ['id' => $item->getCollection()->getId()]);
         }
 
         return $this->render('App/Item/add.html.twig', [
@@ -122,14 +135,29 @@ class ItemController extends AbstractController
         ManagerRegistry $managerRegistry,
         ChoiceListRepository $choiceListRepository
     ): Response {
+        $this->saveOriginalState($item);
+
         $form = $this->createForm(ItemType::class, $item);
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->flush();
-            $this->addFlash('notice', $translator->trans('message.item_edited', ['item' => $item->getName()]));
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
 
-            return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            $connection->beginTransaction();
+            try {
+                $em->flush();
+                $connection->commit();
+
+                $this->clearOriginalState();
+                $this->addFlash('notice', $translator->trans('message.item_edited', ['item' => $item->getName()]));
+
+                return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                $this->restoreOriginalState($item, $em);
+                throw $e;
+            }
         }
 
         return $this->render('App/Item/edit.html.twig', [
@@ -150,9 +178,20 @@ class ItemController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->remove($item);
-            $managerRegistry->getManager()->flush();
-            $this->addFlash('notice', $translator->trans('message.item_deleted', ['item' => $item->getName()]));
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
+
+            $connection->beginTransaction();
+            try {
+                $em->remove($item);
+                $em->flush();
+                $connection->commit();
+
+                $this->addFlash('notice', $translator->trans('message.item_deleted', ['item' => $item->getName()]));
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                throw $e;
+            }
         }
 
         return $this->redirectToRoute('app_collection_show', ['id' => $collection->getId()]);
@@ -169,12 +208,22 @@ class ItemController extends AbstractController
         $form = $this->createForm(LoanType::class, $loan);
         $form->handleRequest($request);
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->persist($loan);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
 
-            $this->addFlash('notice', $translator->trans('message.loan', ['item' => $item->getName()]));
+            $connection->beginTransaction();
+            try {
+                $em->persist($loan);
+                $em->flush();
+                $connection->commit();
 
-            return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+                $this->addFlash('notice', $translator->trans('message.loan', ['item' => $item->getName()]));
+
+                return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                throw $e;
+            }
         }
 
         return $this->render('App/Loan/loan.html.twig', [
@@ -197,5 +246,81 @@ class ItemController extends AbstractController
         }
 
         return new JsonResponse($data);
+    }
+
+    private function saveOriginalState(Item $item): void
+    {
+        $this->originalItemState = [
+            'name' => $item->getName(),
+            'quantity' => $item->getQuantity(),
+            'visibility' => $item->getVisibility(),
+            'scrapedFromUrl' => $item->getScrapedFromUrl(),
+            'collection' => $item->getCollection(),
+            'image' => $item->getImage(),
+            'imageSmallThumbnail' => $item->getImageSmallThumbnail(),
+            'imageLargeThumbnail' => $item->getImageLargeThumbnail(),
+        ];
+
+        $this->originalDataState = [];
+        foreach ($item->getData() as $datum) {
+            $this->originalDataState[$datum->getId()] = [
+                'type' => $datum->getType(),
+                'label' => $datum->getLabel(),
+                'value' => $datum->getValue(),
+                'position' => $datum->getPosition(),
+                'visibility' => $datum->getVisibility(),
+                'currency' => $datum->getCurrency(),
+                'choiceList' => $datum->getChoiceList(),
+                'image' => $datum->getImage(),
+                'imageSmallThumbnail' => $datum->getImageSmallThumbnail(),
+                'imageLargeThumbnail' => $datum->getImageLargeThumbnail(),
+                'file' => $datum->getFile(),
+                'originalFilename' => $datum->getOriginalFilename(),
+                'video' => $datum->getVideo(),
+            ];
+        }
+    }
+
+    private function restoreOriginalState(Item $item, EntityManagerInterface $em): void
+    {
+        if (empty($this->originalItemState)) {
+            return;
+        }
+
+        $item->setName($this->originalItemState['name']);
+        $item->setQuantity($this->originalItemState['quantity']);
+        $item->setVisibility($this->originalItemState['visibility']);
+        $item->setScrapedFromUrl($this->originalItemState['scrapedFromUrl']);
+        $item->setCollection($this->originalItemState['collection']);
+        $item->setImage($this->originalItemState['image']);
+        $item->setImageSmallThumbnail($this->originalItemState['imageSmallThumbnail']);
+        $item->setImageLargeThumbnail($this->originalItemState['imageLargeThumbnail']);
+
+        foreach ($item->getData() as $datum) {
+            if (isset($this->originalDataState[$datum->getId()])) {
+                $state = $this->originalDataState[$datum->getId()];
+                $datum->setType($state['type']);
+                $datum->setLabel($state['label']);
+                $datum->setValue($state['value']);
+                $datum->setPosition($state['position']);
+                $datum->setVisibility($state['visibility']);
+                $datum->setCurrency($state['currency']);
+                $datum->setChoiceList($state['choiceList']);
+                $datum->setImage($state['image']);
+                $datum->setImageSmallThumbnail($state['imageSmallThumbnail']);
+                $datum->setImageLargeThumbnail($state['imageLargeThumbnail']);
+                $datum->setFile($state['file']);
+                $datum->setOriginalFilename($state['originalFilename']);
+                $datum->setVideo($state['video']);
+            }
+        }
+
+        $this->clearOriginalState();
+    }
+
+    private function clearOriginalState(): void
+    {
+        $this->originalItemState = [];
+        $this->originalDataState = [];
     }
 }
