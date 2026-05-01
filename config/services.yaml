@@ -31,3 +31,10 @@ when@test:
     services:
         App\Tests\Factory\:
             resource: '../tests/Factory'
+
+        App\Tests\Service\TestThumbnailGenerator:
+            public: true
+
+        App\Service\ThumbnailGenerator:
+            class: App\Tests\Service\TestThumbnailGenerator
+            public: true

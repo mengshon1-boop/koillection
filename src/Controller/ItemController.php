@@ -67,7 +67,6 @@ class ItemController extends AbstractController
             }
         }
 
-        // Preload tags shared by all items in that collection
         $suggestedNames = [];
         if ($request->isMethod('GET')) {
             $item->setTags(new ArrayCollection($tagRepository->findRelatedToCollection($collection)));
@@ -77,16 +76,26 @@ class ItemController extends AbstractController
         $form = $this->createForm(ItemType::class, $item);
         $form->handleRequest($request);
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->persist($item);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
 
-            $this->addFlash('notice', $translator->trans('message.item_added', ['item' => $item->getName()]));
+            $connection->beginTransaction();
+            try {
+                $em->persist($item);
+                $em->flush();
+                $connection->commit();
 
-            if ($request->request->has('save_and_add_another')) {
-                return $this->redirectToRoute('app_item_add', ['collection' => $item->getCollection()->getId()]);
+                $this->addFlash('notice', $translator->trans('message.item_added', ['item' => $item->getName()]));
+
+                if ($request->request->has('save_and_add_another')) {
+                    return $this->redirectToRoute('app_item_add', ['collection' => $item->getCollection()->getId()]);
+                }
+
+                return $this->redirectToRoute('app_collection_show', ['id' => $item->getCollection()->getId()]);
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                throw $e;
             }
-
-            return $this->redirectToRoute('app_collection_show', ['id' => $item->getCollection()->getId()]);
         }
 
         return $this->render('App/Item/add.html.twig', [
@@ -126,10 +135,22 @@ class ItemController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->flush();
-            $this->addFlash('notice', $translator->trans('message.item_edited', ['item' => $item->getName()]));
+            $em = $managerRegistry->getManager();
+            $connection = $em->getConnection();
 
-            return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            $connection->beginTransaction();
+            try {
+                $em->flush();
+                $connection->commit();
+
+                $this->addFlash('notice', $translator->trans('message.item_edited', ['item' => $item->getName()]));
+
+                return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            } catch (\Exception $e) {
+                $connection->rollBack();
+                $em->refresh($item);
+                throw $e;
+            }
         }
 
         return $this->render('App/Item/edit.html.twig', [
@@ -150,8 +171,10 @@ class ItemController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->remove($item);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $em->remove($item);
+            $em->flush();
+
             $this->addFlash('notice', $translator->trans('message.item_deleted', ['item' => $item->getName()]));
         }
 
@@ -169,8 +192,9 @@ class ItemController extends AbstractController
         $form = $this->createForm(LoanType::class, $loan);
         $form->handleRequest($request);
         if ($form->isSubmitted() && $form->isValid()) {
-            $managerRegistry->getManager()->persist($loan);
-            $managerRegistry->getManager()->flush();
+            $em = $managerRegistry->getManager();
+            $em->persist($loan);
+            $em->flush();
 
             $this->addFlash('notice', $translator->trans('message.loan', ['item' => $item->getName()]));
 

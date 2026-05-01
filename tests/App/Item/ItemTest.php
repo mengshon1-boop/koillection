@@ -17,7 +17,9 @@ use App\Tests\Factory\LoanFactory;
 use App\Tests\Factory\TagFactory;
 use App\Tests\Factory\TemplateFactory;
 use App\Tests\Factory\UserFactory;
+use App\Tests\Service\TestThumbnailGenerator;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Validator\Validator\TraceableValidator;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -36,6 +38,14 @@ class ItemTest extends AppTestCase
     {
         $this->client = static::createClient();
         $this->client->followRedirects();
+        TestThumbnailGenerator::reset();
+    }
+
+    #[\Override]
+    protected function tearDown(): void
+    {
+        TestThumbnailGenerator::reset();
+        parent::tearDown();
     }
 
     public function test_can_get_item(): void
@@ -427,5 +437,118 @@ class ItemTest extends AppTestCase
         // Assert
         $this->assertCount(1, $errors);
         $this->assertSame('"Author" label is used multiple times, all labels must be unique', $errors[0]->getMessage());
+    }
+
+    public function test_create_item_failure_rollback_on_thumbnail_error(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $uploadedFile = $this->createFile('png');
+
+        $initialItemCount = ItemFactory::count();
+        $initialTagCount = TagFactory::count();
+        $initialDatumCount = DatumFactory::count();
+
+        TestThumbnailGenerator::setThrowOnGenerate(true);
+
+        // Act
+        $this->client->request(Request::METHOD_GET, '/items/add?collection=' . $collection->getId());
+        try {
+            $this->client->submitForm('Submit', [
+                'item[name]' => 'Frieren #1',
+                'item[file]' => $uploadedFile,
+                'item[collection]' => $collection->getId(),
+                'item[quantity]' => 1,
+                'item[visibility]' => VisibilityEnum::VISIBILITY_PRIVATE,
+                'item[tags]' => json_encode(['Manga', 'Frieren'])
+            ]);
+        } catch (\Exception $e) {
+        }
+
+        // Assert
+        ItemFactory::assert()->count($initialItemCount);
+        TagFactory::assert()->count($initialTagCount);
+        DatumFactory::assert()->count($initialDatumCount);
+    }
+
+    public function test_edit_item_failure_rollback_on_thumbnail_error(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+
+        $oldName = 'Frieren #1';
+        $oldQuantity = 1;
+        $item = ItemFactory::createOne([
+            'name' => $oldName,
+            'collection' => $collection,
+            'owner' => $user,
+            'quantity' => $oldQuantity,
+            'file' => $this->createFile('png')
+        ]);
+
+        $oldImagePath = $item->getImage();
+        $oldImageSmallPath = $item->getImageSmallThumbnail();
+        $oldImageLargePath = $item->getImageLargeThumbnail();
+
+        $oldTag = TagFactory::createOne(['owner' => $user, 'label' => 'Manga']);
+        $item->addTag($oldTag);
+        \Zenstruck\Foundry\Persistence\save($item);
+
+        $datum = DatumFactory::createOne([
+            'owner' => $user,
+            'item' => $item,
+            'position' => 1,
+            'type' => DatumTypeEnum::TYPE_IMAGE,
+            'label' => 'My Image',
+            'fileImage' => $this->createFile('png')
+        ]);
+        $oldDatumImagePath = $datum->getImage();
+
+        TestThumbnailGenerator::setThrowOnGenerate(true);
+
+        // Act
+        $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/edit');
+        try {
+            $this->client->submitForm('Submit', [
+                'item[name]' => 'Berserk #1',
+                'item[collection]' => $collection->getId(),
+                'item[quantity]' => 2,
+                'item[file]' => $this->createFile('jpeg'),
+                'item[tags]' => json_encode(['NewTag']),
+                'item[data][0][position]' => 1,
+                'item[data][0][type]' => DatumTypeEnum::TYPE_IMAGE,
+                'item[data][0][label]' => 'New Label',
+                'item[data][0][fileImage]' => $this->createFile('avif'),
+            ]);
+        } catch (\Exception $e) {
+        }
+
+        // Assert
+        ItemFactory::assert()->exists([
+            'id' => $item->getId(),
+            'name' => $oldName,
+            'quantity' => $oldQuantity,
+        ]);
+
+        $em = $this->client->getContainer()->get('doctrine')->getManager();
+        $em->refresh($item);
+
+        $this->assertSame($oldName, $item->getName());
+        $this->assertSame($oldQuantity, $item->getQuantity());
+        $this->assertSame($oldImagePath, $item->getImage());
+        $this->assertSame($oldImageSmallPath, $item->getImageSmallThumbnail());
+        $this->assertSame($oldImageLargePath, $item->getImageLargeThumbnail());
+
+        $tags = $item->getTags();
+        $this->assertCount(1, $tags);
+        $this->assertSame('Manga', $tags->first()->getLabel());
+
+        $em->refresh($datum);
+        $this->assertSame('My Image', $datum->getLabel());
+        $this->assertSame($oldDatumImagePath, $datum->getImage());
     }
 }
