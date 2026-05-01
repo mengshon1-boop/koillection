@@ -24,6 +24,7 @@ use App\Enum\DatumTypeEnum;
 use App\Enum\VisibilityEnum;
 use App\Repository\ItemRepository;
 use App\Validator as AppAssert;
+use App\Validator\ItemSufficientQuantity;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection as DoctrineCollection;
 use Doctrine\Common\Collections\Criteria;
@@ -37,6 +38,7 @@ use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: ItemRepository::class)]
+#[ItemSufficientQuantity]
 #[ORM\Table(name: 'koi_item')]
 #[ORM\Index(name: 'idx_item_final_visibility', columns: ['final_visibility'])]
 #[ApiResource(

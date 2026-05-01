@@ -150,6 +150,11 @@ class ItemController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
+            if ($item->isCurrentlyLoaned()) {
+                $this->addFlash('error', $translator->trans('error.item.has_active_loans'));
+                return $this->redirectToRoute('app_item_show', ['id' => $item->getId()]);
+            }
+
             $managerRegistry->getManager()->remove($item);
             $managerRegistry->getManager()->flush();
             $this->addFlash('notice', $translator->trans('message.item_deleted', ['item' => $item->getName()]));

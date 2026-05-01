@@ -1891,6 +1891,12 @@
         <target>Oops, a critical error occurred :(</target>
       </segment>
     </unit>
+    <unit id="item_active_loans_001" name="error.item.has_active_loans">
+      <segment state="translated">
+        <source>Cannot delete item: there are active loans that need to be returned first.</source>
+        <target>Cannot delete item: there are active loans that need to be returned first.</target>
+      </segment>
+    </unit>
     <unit id="o7VW0kO" name="message.return_to_homepage">
       <segment state="translated">
         <source>Return to homepage</source>
