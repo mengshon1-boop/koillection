@@ -127,5 +127,11 @@
         <target>Cannot reduce quantity below {{ active_loans }} active loan(s).</target>
       </segment>
     </unit>
+    <unit id="loan_unique_001" name="error.loan.duplicate_active_loan">
+      <segment state="translated">
+        <source>There is already an active loan for "{{ lentTo }}" on {{ lentAt }}.</source>
+        <target>There is already an active loan for "{{ lentTo }}" on {{ lentAt }}.</target>
+      </segment>
+    </unit>
   </file>
 </xliff>

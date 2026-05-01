@@ -201,4 +201,83 @@ class LoanTest extends AppTestCase
         $this->assertRouteSame('app_collection_show');
         ItemFactory::assert()->count(0);
     }
+
+    public function test_cannot_create_duplicate_active_loan_same_item_lentto_lentat(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'quantity' => 2]);
+
+        // First loan - should succeed
+        $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/loan');
+        $form = $crawler->selectButton('Submit')->form();
+        $form['loan[lentTo]'] = 'Person A';
+        $form['loan[lentAt][day]'] = '15';
+        $form['loan[lentAt][month]'] = '1';
+        $form['loan[lentAt][year]'] = '2024';
+        $this->client->submit($form);
+
+        $this->assertResponseIsSuccessful();
+        LoanFactory::assert()->count(1);
+
+        // Second loan with SAME item, lentTo, lentAt - should fail (duplicate)
+        $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/loan');
+        $form = $crawler->selectButton('Submit')->form();
+        $form['loan[lentTo]'] = 'Person A';
+        $form['loan[lentAt][day]'] = '15';
+        $form['loan[lentAt][month]'] = '1';
+        $form['loan[lentAt][year]'] = '2024';
+        $this->client->submit($form);
+
+        // Assert - Should still have only 1 loan
+        $this->assertResponseIsSuccessful();
+        LoanFactory::assert()->count(1);
+    }
+
+    public function test_cannot_create_duplicate_loan_even_with_sufficient_quantity(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'quantity' => 5]);
+
+        // First loan
+        $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/loan');
+        $form = $crawler->selectButton('Submit')->form();
+        $form['loan[lentTo]'] = 'Person A';
+        $form['loan[lentAt][day]'] = '1';
+        $form['loan[lentAt][month]'] = '5';
+        $form['loan[lentAt][year]'] = '2024';
+        $this->client->submit($form);
+
+        LoanFactory::assert()->count(1);
+
+        // Second loan with EXACT same data - should fail even though quantity is 5
+        $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/loan');
+        $form = $crawler->selectButton('Submit')->form();
+        $form['loan[lentTo]'] = 'Person A';
+        $form['loan[lentAt][day]'] = '1';
+        $form['loan[lentAt][month]'] = '5';
+        $form['loan[lentAt][year]'] = '2024';
+        $this->client->submit($form);
+
+        // Assert - Should still have only 1 loan (duplicate prevented)
+        $this->assertResponseIsSuccessful();
+        LoanFactory::assert()->count(1);
+
+        // But can create loan to same person on different date
+        $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId() . '/loan');
+        $form = $crawler->selectButton('Submit')->form();
+        $form['loan[lentTo]'] = 'Person A';
+        $form['loan[lentAt][day]'] = '2';
+        $form['loan[lentAt][month]'] = '5';
+        $form['loan[lentAt][year]'] = '2024';
+        $this->client->submit($form);
+
+        // Assert - Now should have 2 loans
+        LoanFactory::assert()->count(2);
+    }
 }

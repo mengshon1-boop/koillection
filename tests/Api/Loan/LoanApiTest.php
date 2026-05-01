@@ -222,4 +222,43 @@ class LoanApiTest extends ApiTestCase
         // The idempotency is mainly enforced in the web controller return action.
         $this->assertResponseIsSuccessful();
     }
+
+    public function test_cannot_post_duplicate_active_loan(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user, 'quantity' => 5]);
+
+        // First POST - should succeed
+        $this->createClientWithCredentials($user)->request('POST', '/api/loans', ['json' => [
+            'lentTo' => 'Person A',
+            'lentAt' => '2024-05-01 10:00:00',
+            'item' => '/api/items/' . $item->getId(),
+        ]]);
+
+        $this->assertResponseIsSuccessful();
+        LoanFactory::assert()->count(1);
+
+        // Second POST with EXACT same data - should fail (duplicate)
+        $this->createClientWithCredentials($user)->request('POST', '/api/loans', ['json' => [
+            'lentTo' => 'Person A',
+            'lentAt' => '2024-05-01 10:00:00',
+            'item' => '/api/items/' . $item->getId(),
+        ]]);
+
+        // Assert - Should be 422 Unprocessable Entity
+        $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        LoanFactory::assert()->count(1);
+
+        // But different date should work
+        $this->createClientWithCredentials($user)->request('POST', '/api/loans', ['json' => [
+            'lentTo' => 'Person A',
+            'lentAt' => '2024-05-02 10:00:00',
+            'item' => '/api/items/' . $item->getId(),
+        ]]);
+
+        $this->assertResponseIsSuccessful();
+        LoanFactory::assert()->count(2);
+    }
 }
