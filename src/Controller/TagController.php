@@ -84,21 +84,11 @@ class TagController extends AbstractController
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $em = $managerRegistry->getManager();
-            $connection = $em->getConnection();
+            $managerRegistry->getManager()->flush();
 
-            $connection->beginTransaction();
-            try {
-                $em->flush();
-                $connection->commit();
+            $this->addFlash('notice', $translator->trans('message.tag_edited', ['tag' => $tag->getLabel()]));
 
-                $this->addFlash('notice', $translator->trans('message.tag_edited', ['tag' => $tag->getLabel()]));
-
-                return $this->redirectToRoute('app_tag_show', ['id' => $tag->getId()]);
-            } catch (\Exception $e) {
-                $connection->rollBack();
-                throw $e;
-            }
+            return $this->redirectToRoute('app_tag_show', ['id' => $tag->getId()]);
         }
 
         return $this->render('App/Tag/edit.html.twig', [
@@ -117,19 +107,10 @@ class TagController extends AbstractController
 
         if ($form->isSubmitted() && $form->isValid()) {
             $em = $managerRegistry->getManager();
-            $connection = $em->getConnection();
+            $em->remove($tag);
+            $em->flush();
 
-            $connection->beginTransaction();
-            try {
-                $em->remove($tag);
-                $em->flush();
-                $connection->commit();
-
-                $this->addFlash('notice', $translator->trans('message.tag_deleted', ['tag' => $tag->getLabel()]));
-            } catch (\Exception $e) {
-                $connection->rollBack();
-                throw $e;
-            }
+            $this->addFlash('notice', $translator->trans('message.tag_deleted', ['tag' => $tag->getLabel()]));
         }
 
         return $this->redirectToRoute('app_tag_index');
