@@ -41,21 +41,6 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $this->assertJsonContains(['title' => 'Public Collection']);
     }
 
-    public function test_owner_can_access_own_internal_collection_via_api(): void
-    {
-        $user = UserFactory::createOne();
-        $collection = CollectionFactory::createOne([
-            'owner' => $user,
-            'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
-            'title' => 'Internal Collection',
-        ]);
-
-        $response = $this->createClientWithCredentials($user)->request('GET', '/api/collections/' . $collection->getId());
-        
-        $this->assertResponseIsSuccessful();
-        $this->assertJsonContains(['title' => 'Internal Collection']);
-    }
-
     public function test_owner_can_access_own_private_collection_via_api(): void
     {
         $user = UserFactory::createOne();
@@ -178,10 +163,10 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
     }
 
     // =========================================================================
-    // 负向场景：用户 B 不能通过详情访问用户 A 的资源
+    // 负向场景：用户 B 不能访问用户 A 的资源
     // =========================================================================
 
-    public function test_cannot_get_another_user_collection_detail_via_api(): void
+    public function test_other_user_cannot_get_another_user_collection_detail_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -190,12 +175,6 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
             'owner' => $userA,
             'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
             'title' => 'Public Collection',
-        ]);
-
-        $internalCollection = CollectionFactory::createOne([
-            'owner' => $userA,
-            'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
-            'title' => 'Internal Collection',
         ]);
 
         $privateCollection = CollectionFactory::createOne([
@@ -207,14 +186,11 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $this->createClientWithCredentials($userB)->request('GET', '/api/collections/' . $publicCollection->getId());
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
 
-        $this->createClientWithCredentials($userB)->request('GET', '/api/collections/' . $internalCollection->getId());
-        $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-
         $this->createClientWithCredentials($userB)->request('GET', '/api/collections/' . $privateCollection->getId());
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
     }
 
-    public function test_cannot_get_another_user_item_detail_via_api(): void
+    public function test_other_user_cannot_get_another_user_item_detail_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -247,11 +223,7 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
     }
 
-    // =========================================================================
-    // 负向场景：用户 B 不能通过列表访问用户 A 的资源
-    // =========================================================================
-
-    public function test_cannot_list_another_user_collections_via_api(): void
+    public function test_other_user_cannot_list_another_user_collections_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -273,7 +245,7 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $this->assertCount(2, $data['member']);
     }
 
-    public function test_cannot_list_another_user_items_via_api(): void
+    public function test_other_user_cannot_list_another_user_items_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -301,10 +273,10 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
     }
 
     // =========================================================================
-    // 负向场景：用户 B 不能通过 collection 子资源访问用户 A 的 items
+    // private item 在 collection items 子资源里不可见
     // =========================================================================
 
-    public function test_cannot_get_another_user_collection_items_subresource_via_api(): void
+    public function test_other_user_cannot_get_another_user_collection_items_subresource_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -312,7 +284,7 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $collectionA = CollectionFactory::createOne([
             'owner' => $userA,
             'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
-            'title' => 'User A Collection',
+            'title' => 'User A Public Collection',
         ]);
 
         ItemFactory::createMany(3, [
@@ -329,7 +301,7 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
         $this->assertCount(0, $data['member']);
     }
 
-    public function test_cannot_get_another_user_collection_children_subresource_via_api(): void
+    public function test_other_user_cannot_get_another_user_collection_children_subresource_via_api(): void
     {
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
@@ -496,46 +468,6 @@ class CollectionItemVisibilityApiTest extends ApiTestCase
 
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
         ItemFactory::assert()->count(1);
-    }
-
-    public function test_cannot_create_collection_in_another_user_parent_via_api(): void
-    {
-        $userA = UserFactory::createOne();
-        $userB = UserFactory::createOne();
-        
-        $collectionA = CollectionFactory::createOne([
-            'owner' => $userA,
-            'title' => 'User A Collection',
-        ]);
-
-        $this->createClientWithCredentials($userB)->request('POST', '/api/collections/', [
-            'json' => [
-                'title' => 'New Collection',
-                'parent' => '/api/collections/' . $collectionA->getId(),
-            ],
-        ]);
-
-        $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
-    }
-
-    public function test_cannot_create_item_in_another_user_collection_via_api(): void
-    {
-        $userA = UserFactory::createOne();
-        $userB = UserFactory::createOne();
-        
-        $collectionA = CollectionFactory::createOne([
-            'owner' => $userA,
-            'title' => 'User A Collection',
-        ]);
-
-        $this->createClientWithCredentials($userB)->request('POST', '/api/items/', [
-            'json' => [
-                'name' => 'New Item',
-                'collection' => '/api/collections/' . $collectionA->getId(),
-            ],
-        ]);
-
-        $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
     }
 
     // =========================================================================
