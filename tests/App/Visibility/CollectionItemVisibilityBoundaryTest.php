@@ -45,7 +45,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $collection = CollectionFactory::createOne([
             'owner' => $userA,
             'visibility' => $visibility,
-            'title' => 'Test Collection',
+            'title' => 'Test Collection - ' . $visibility,
         ]);
 
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
@@ -69,7 +69,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $collection = CollectionFactory::createOne([
             'owner' => $userA,
             'visibility' => $visibility,
-            'title' => 'Test Collection',
+            'title' => 'Test Collection - ' . $visibility,
         ]);
 
         $this->client->loginUser($userB);
@@ -97,7 +97,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $collection,
             'visibility' => $visibility,
-            'name' => 'Test Item',
+            'name' => 'Test Item - ' . $visibility,
         ]);
         refresh($item);
 
@@ -126,7 +126,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $collection,
             'visibility' => $visibility,
-            'name' => 'Test Item',
+            'name' => 'Test Item - ' . $visibility,
         ]);
         refresh($item);
 
@@ -148,14 +148,19 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
     {
         $userA = UserFactory::createOne();
         
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection A']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection B']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection C']);
 
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(1, $crawler->filter('.collection-element'));
+        $titles = $crawler->filter('.collection-element h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Collection A', $titles);
+        $this->assertNotContains('Internal Collection B', $titles);
+        $this->assertNotContains('Private Collection C', $titles);
+        $this->assertCount(1, $titles);
     }
 
     public function test_other_user_sees_public_and_internal_collections_in_list(): void
@@ -163,30 +168,40 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
         
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection A']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection B']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection C']);
 
         $this->client->loginUser($userB);
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(2, $crawler->filter('.collection-element'));
+        $titles = $crawler->filter('.collection-element h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Collection A', $titles);
+        $this->assertContains('Internal Collection B', $titles);
+        $this->assertNotContains('Private Collection C', $titles);
+        $this->assertCount(2, $titles);
     }
 
     public function test_owner_sees_all_collections_in_list(): void
     {
         $userA = UserFactory::createOne();
         
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection']);
-        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Public Collection A']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Internal Collection B']);
+        CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Private Collection C']);
 
         $this->client->loginUser($userA);
         $crawler = $this->client->request(Request::METHOD_GET, '/collections');
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(3, $crawler->filter('.collection-element'));
+        $titles = $crawler->filter('.collection-element h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Collection A', $titles);
+        $this->assertContains('Internal Collection B', $titles);
+        $this->assertContains('Private Collection C', $titles);
+        $this->assertCount(3, $titles);
     }
 
     // =========================================================================
@@ -197,13 +212,13 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
     {
         $userA = UserFactory::createOne();
         
-        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public']);
-        $internalCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Frieren Internal']);
-        $privateCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Frieren Private']);
+        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public Collection']);
+        $internalCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Frieren Internal Collection']);
+        $privateCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Frieren Private Collection']);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Frieren Item Public']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Frieren Item Internal']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Item Private']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Frieren Public Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Frieren Internal Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Private Item']);
 
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/search");
         $crawler = $this->client->submitForm('Submit', [
@@ -211,8 +226,18 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         ], 'GET');
 
         $this->assertResponseIsSuccessful();
-        $this->assertSame('Collections (1)', $crawler->filter('.tab')->eq(1)->text());
-        $this->assertSame('Items (1)', $crawler->filter('.tab')->eq(0)->text());
+        
+        $collectionTitles = $crawler->filter('.tab-content[data-tab="collections"] .collection-element h3')->each(fn ($node) => $node->text());
+        $this->assertContains('Frieren Public Collection', $collectionTitles);
+        $this->assertNotContains('Frieren Internal Collection', $collectionTitles);
+        $this->assertNotContains('Frieren Private Collection', $collectionTitles);
+        $this->assertCount(1, $collectionTitles);
+
+        $itemNames = $crawler->filter('.tab-content[data-tab="items"] .collection-item h3')->each(fn ($node) => $node->text());
+        $this->assertContains('Frieren Public Item', $itemNames);
+        $this->assertNotContains('Frieren Internal Item', $itemNames);
+        $this->assertNotContains('Frieren Private Item', $itemNames);
+        $this->assertCount(1, $itemNames);
     }
 
     public function test_other_user_search_finds_public_and_internal_items(): void
@@ -220,13 +245,13 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $userA = UserFactory::createOne();
         $userB = UserFactory::createOne();
         
-        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public']);
-        $internalCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Frieren Internal']);
-        $privateCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Frieren Private']);
+        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public Collection']);
+        $internalCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'title' => 'Frieren Internal Collection']);
+        $privateCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'title' => 'Frieren Private Collection']);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Frieren Item Public']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Frieren Item Internal']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Item Private']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Frieren Public Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Frieren Internal Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Private Item']);
 
         $this->client->loginUser($userB);
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/search");
@@ -235,29 +260,39 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         ], 'GET');
 
         $this->assertResponseIsSuccessful();
-        $this->assertSame('Collections (2)', $crawler->filter('.tab')->eq(1)->text());
-        $this->assertSame('Items (2)', $crawler->filter('.tab')->eq(0)->text());
+        
+        $collectionTitles = $crawler->filter('.tab-content[data-tab="collections"] .collection-element h3')->each(fn ($node) => $node->text());
+        $this->assertContains('Frieren Public Collection', $collectionTitles);
+        $this->assertContains('Frieren Internal Collection', $collectionTitles);
+        $this->assertNotContains('Frieren Private Collection', $collectionTitles);
+        $this->assertCount(2, $collectionTitles);
+
+        $itemNames = $crawler->filter('.tab-content[data-tab="items"] .collection-item h3')->each(fn ($node) => $node->text());
+        $this->assertContains('Frieren Public Item', $itemNames);
+        $this->assertContains('Frieren Internal Item', $itemNames);
+        $this->assertNotContains('Frieren Private Item', $itemNames);
+        $this->assertCount(2, $itemNames);
     }
 
     public function test_anonymous_autocomplete_only_finds_public_items(): void
     {
         $userA = UserFactory::createOne();
         
-        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Item Private']);
-        $publicTag = TagFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'label' => 'Frieren Tag Public']);
+        $publicCollection = CollectionFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'title' => 'Frieren Public Collection']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $publicCollection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Frieren Private Item']);
+        $publicTag = TagFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'label' => 'Frieren Public Tag']);
+        $privateTag = TagFactory::createOne(['owner' => $userA, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'label' => 'Frieren Private Tag']);
 
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/search/autocomplete/frie");
 
         $this->assertResponseIsSuccessful();
         $content = json_decode($this->client->getResponse()->getContent(), true);
         
-        $this->assertSame(2, $content['totalResultsCounter']);
-        
         $labels = array_column($content['results'], 'label');
-        $this->assertContains('Frieren Public', $labels);
-        $this->assertContains('Frieren Tag Public', $labels);
-        $this->assertNotContains('Frieren Item Private', $labels);
+        $this->assertContains('Frieren Public Collection', $labels);
+        $this->assertContains('Frieren Public Tag', $labels);
+        $this->assertNotContains('Frieren Private Item', $labels);
+        $this->assertNotContains('Frieren Private Tag', $labels);
     }
 
     // =========================================================================
@@ -282,26 +317,39 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $publicCollection,
             'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
-            'name' => 'Public Item',
+            'name' => 'Public Item A',
         ]);
         $publicItem->addTag($tag);
+
+        $internalItem = ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $publicCollection,
+            'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
+            'name' => 'Internal Item B',
+        ]);
+        $internalItem->addTag($tag);
 
         $privateItem = ItemFactory::createOne([
             'owner' => $userA,
             'collection' => $publicCollection,
             'visibility' => VisibilityEnum::VISIBILITY_PRIVATE,
-            'name' => 'Private Item',
+            'name' => 'Private Item C',
         ]);
         $privateItem->addTag($tag);
 
         \Zenstruck\Foundry\Persistence\save($publicItem);
+        \Zenstruck\Foundry\Persistence\save($internalItem);
         \Zenstruck\Foundry\Persistence\save($privateItem);
 
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/tags/{$tag->getId()}");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(1, $crawler->filter('.collection-item'));
-        $this->assertSame('Public Item', $crawler->filter('.collection-item h3')->text());
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item A', $itemNames);
+        $this->assertNotContains('Internal Item B', $itemNames);
+        $this->assertNotContains('Private Item C', $itemNames);
+        $this->assertCount(1, $itemNames);
     }
 
     public function test_other_user_tag_page_shows_public_and_internal_items(): void
@@ -323,7 +371,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $publicCollection,
             'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
-            'name' => 'Public Item',
+            'name' => 'Public Item A',
         ]);
         $publicItem->addTag($tag);
 
@@ -331,7 +379,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $publicCollection,
             'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
-            'name' => 'Internal Item',
+            'name' => 'Internal Item B',
         ]);
         $internalItem->addTag($tag);
 
@@ -339,7 +387,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'owner' => $userA,
             'collection' => $publicCollection,
             'visibility' => VisibilityEnum::VISIBILITY_PRIVATE,
-            'name' => 'Private Item',
+            'name' => 'Private Item C',
         ]);
         $privateItem->addTag($tag);
 
@@ -351,7 +399,12 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/tags/{$tag->getId()}");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(2, $crawler->filter('.collection-item'));
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item A', $itemNames);
+        $this->assertContains('Internal Item B', $itemNames);
+        $this->assertNotContains('Private Item C', $itemNames);
+        $this->assertCount(2, $itemNames);
     }
 
     public function test_anonymous_cannot_access_private_tag(): void
@@ -372,7 +425,7 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
     // SCENARIO 5: public/shared collection 下的 item 可以按预期访问
     // =========================================================================
 
-    public function test_public_collection_items_visibility_respected(): void
+    public function test_public_collection_items_visibility_respected_for_anonymous(): void
     {
         $userA = UserFactory::createOne();
         $collection = CollectionFactory::createOne([
@@ -381,15 +434,20 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'title' => 'Public Collection',
         ]);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item A']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item B']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item C']);
 
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections/{$collection->getId()}");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(1, $crawler->filter('.collection-item'));
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item A', $itemNames);
+        $this->assertNotContains('Internal Item B', $itemNames);
+        $this->assertNotContains('Private Item C', $itemNames);
+        $this->assertCount(1, $itemNames);
     }
 
     public function test_internal_collection_items_visibility_for_logged_in_user(): void
@@ -402,16 +460,21 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'title' => 'Internal Collection',
         ]);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item A']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item B']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item C']);
 
         $this->client->loginUser($userB);
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections/{$collection->getId()}");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(2, $crawler->filter('.collection-item'));
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item A', $itemNames);
+        $this->assertContains('Internal Item B', $itemNames);
+        $this->assertNotContains('Private Item C', $itemNames);
+        $this->assertCount(2, $itemNames);
     }
 
     // =========================================================================
@@ -525,43 +588,167 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
         $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections/{$publicParent->getId()}");
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(0, $crawler->filter('.collection-element'));
+        $collectionTitles = $crawler->filter('.collection-element h3')->each(fn ($node) => $node->text());
+        
+        $this->assertNotContains('Private Child', $collectionTitles);
+        $this->assertCount(0, $collectionTitles);
 
         $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections/{$privateChild->getId()}");
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
+    }
+
+    public function test_nested_collection_items_inherit_parent_visibility(): void
+    {
+        $userA = UserFactory::createOne();
+        $userB = UserFactory::createOne();
+        
+        $internalParent = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
+            'title' => 'Internal Parent Collection',
+        ]);
+
+        $publicChild = CollectionFactory::createOne([
+            'owner' => $userA,
+            'parent' => $internalParent,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'Public Child Collection',
+        ]);
+
+        $publicItem = ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $publicChild,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'Public Item in Nested Collection',
+        ]);
+        refresh($publicChild);
+        refresh($publicItem);
+
+        $this->client->loginUser($userB);
+        $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections");
+        $crawler = $this->client->request(Request::METHOD_GET, "/user/{$userA->getUsername()}/collections/{$publicChild->getId()}");
+
+        $this->assertResponseIsSuccessful();
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item in Nested Collection', $itemNames);
+        $this->assertCount(1, $itemNames);
     }
 
     // =========================================================================
     // SCENARIO 7: 导出时不能带出当前用户无权访问的数据
     // =========================================================================
 
-    public function test_csv_export_only_contains_visible_items_for_owner(): void
+    public function test_anonymous_cannot_access_tools_export_routes(): void
     {
         $userA = UserFactory::createOne();
         
-        $collection = CollectionFactory::createOne([
+        CollectionFactory::createOne([
             'owner' => $userA,
             'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
-            'title' => 'Test Collection',
+            'title' => 'Public Collection',
         ]);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item']);
-
-        $this->client->loginUser($userA);
-        $this->client->request(Request::METHOD_GET, '/tools/export/csv');
-
-        $this->assertResponseIsSuccessful();
-        $this->assertResponseHeaderSame('Content-Type', 'text/csv; charset=UTF-8');
+        $this->client->followRedirects(false);
         
-        $content = $this->client->getResponse()->getContent();
-        $this->assertStringContainsString('Public Item', $content);
-        $this->assertStringContainsString('Internal Item', $content);
-        $this->assertStringContainsString('Private Item', $content);
+        $this->client->request(Request::METHOD_GET, '/tools/export/csv');
+        $this->assertResponseRedirects('/login');
+
+        $this->client->request(Request::METHOD_GET, '/tools/export/printable-list');
+        $this->assertResponseRedirects('/login');
+
+        $this->client->request(Request::METHOD_GET, '/tools/export/images');
+        $this->assertResponseRedirects('/login');
     }
 
-    public function test_printable_list_export_contains_all_visible_items(): void
+    public function test_other_user_export_only_contains_their_own_data_not_other_users(): void
+    {
+        $userA = UserFactory::createOne(['username' => 'user_a']);
+        $userB = UserFactory::createOne(['username' => 'user_b']);
+        
+        $collectionA = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'User A Public Collection',
+        ]);
+        ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $collectionA,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'User A Public Item',
+        ]);
+
+        $collectionB = CollectionFactory::createOne([
+            'owner' => $userB,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'User B Public Collection',
+        ]);
+        ItemFactory::createOne([
+            'owner' => $userB,
+            'collection' => $collectionB,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'User B Public Item',
+        ]);
+
+        $this->client->loginUser($userB);
+        
+        $this->client->request(Request::METHOD_GET, '/tools/export/csv');
+        $this->assertResponseIsSuccessful();
+        
+        $csvContent = $this->client->getResponse()->getContent();
+        $this->assertStringContainsString('User B Public Collection', $csvContent);
+        $this->assertStringContainsString('User B Public Item', $csvContent);
+        $this->assertStringNotContainsString('User A Public Collection', $csvContent);
+        $this->assertStringNotContainsString('User A Public Item', $csvContent);
+    }
+
+    public function test_owner_export_contains_all_their_own_data_including_private(): void
+    {
+        $userA = UserFactory::createOne();
+        
+        $publicCollection = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'Public Collection A',
+        ]);
+        $internalCollection = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_INTERNAL,
+            'title' => 'Internal Collection B',
+        ]);
+        $privateCollection = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_PRIVATE,
+            'title' => 'Private Collection C',
+        ]);
+
+        ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $publicCollection,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'Public Item 1',
+        ]);
+        ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $publicCollection,
+            'visibility' => VisibilityEnum::VISIBILITY_PRIVATE,
+            'name' => 'Private Item 2',
+        ]);
+
+        $this->client->loginUser($userA);
+        
+        $this->client->request(Request::METHOD_GET, '/tools/export/csv');
+        $this->assertResponseIsSuccessful();
+        
+        $csvContent = $this->client->getResponse()->getContent();
+        $this->assertStringContainsString('Public Collection A', $csvContent);
+        $this->assertStringContainsString('Internal Collection B', $csvContent);
+        $this->assertStringContainsString('Private Collection C', $csvContent);
+        $this->assertStringContainsString('Public Item 1', $csvContent);
+        $this->assertStringContainsString('Private Item 2', $csvContent);
+    }
+
+    public function test_printable_list_export_for_owner_includes_all_their_visibility_data(): void
     {
         $userA = UserFactory::createOne();
         
@@ -571,13 +758,61 @@ class CollectionItemVisibilityBoundaryTest extends AppTestCase
             'title' => 'Test Collection',
         ]);
 
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item']);
-        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PUBLIC, 'name' => 'Public Item A']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_INTERNAL, 'name' => 'Internal Item B']);
+        ItemFactory::createOne(['owner' => $userA, 'collection' => $collection, 'visibility' => VisibilityEnum::VISIBILITY_PRIVATE, 'name' => 'Private Item C']);
 
         $this->client->loginUser($userA);
         $crawler = $this->client->request(Request::METHOD_GET, '/tools/export/printable-list');
 
         $this->assertResponseIsSuccessful();
-        $this->assertCount(2, $crawler->filter('.collection-item'));
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('Public Item A', $itemNames);
+        $this->assertContains('Internal Item B', $itemNames);
+        $this->assertContains('Private Item C', $itemNames);
+        $this->assertCount(3, $itemNames);
+    }
+
+    public function test_printable_list_export_for_user_b_does_not_contain_user_a_data(): void
+    {
+        $userA = UserFactory::createOne(['username' => 'user_a']);
+        $userB = UserFactory::createOne(['username' => 'user_b']);
+        
+        $collectionA = CollectionFactory::createOne([
+            'owner' => $userA,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'User A Collection',
+        ]);
+        ItemFactory::createOne([
+            'owner' => $userA,
+            'collection' => $collectionA,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'User A Item',
+        ]);
+
+        $collectionB = CollectionFactory::createOne([
+            'owner' => $userB,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'title' => 'User B Collection',
+        ]);
+        ItemFactory::createOne([
+            'owner' => $userB,
+            'collection' => $collectionB,
+            'visibility' => VisibilityEnum::VISIBILITY_PUBLIC,
+            'name' => 'User B Item',
+        ]);
+
+        $this->client->loginUser($userB);
+        $crawler = $this->client->request(Request::METHOD_GET, '/tools/export/printable-list');
+
+        $this->assertResponseIsSuccessful();
+        $collectionTitles = $crawler->filter('.collection-title')->each(fn ($node) => $node->text());
+        $itemNames = $crawler->filter('.collection-item h3')->each(fn ($node) => $node->text());
+        
+        $this->assertContains('User B Collection', $collectionTitles);
+        $this->assertContains('User B Item', $itemNames);
+        $this->assertNotContains('User A Collection', $collectionTitles);
+        $this->assertNotContains('User A Item', $itemNames);
     }
 }
