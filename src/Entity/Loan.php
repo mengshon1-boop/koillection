@@ -109,7 +109,9 @@ class Loan
 
     public function setReturnedAt(?\DateTimeImmutable $returnedAt): self
     {
-        $this->returnedAt = $returnedAt;
+        if ($this->returnedAt === null) {
+            $this->returnedAt = $returnedAt;
+        }
 
         return $this;
     }

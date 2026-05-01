@@ -198,7 +198,7 @@ class LoanApiTest extends ApiTestCase
 
         // Act - First patch to mark as returned
         $firstReturnDate = new \DateTimeImmutable('2024-01-15 10:00:00');
-        $response = $this->createClientWithCredentials($user)->request('PATCH', '/api/loans/' . $loan->getId(), [
+        $this->createClientWithCredentials($user)->request('PATCH', '/api/loans/' . $loan->getId(), [
             'headers' => ['Content-Type: application/merge-patch+json'],
             'json' => [
                 'returnedAt' => $firstReturnDate->format('Y-m-d H:i:s'),
@@ -207,20 +207,71 @@ class LoanApiTest extends ApiTestCase
 
         $this->assertResponseIsSuccessful();
         \Zenstruck\Foundry\Persistence\refresh($loan);
-        $this->assertNotNull($loan->getReturnedAt());
+        $firstReturnedAt = $loan->getReturnedAt();
+        $this->assertNotNull($firstReturnedAt);
 
-        // Act - Second patch with different date (should not change if already returned)
+        // Act - Second patch with different date (should NOT change)
         $secondReturnDate = new \DateTimeImmutable('2024-01-20 14:00:00');
-        $response = $this->createClientWithCredentials($user)->request('PATCH', '/api/loans/' . $loan->getId(), [
+        $this->createClientWithCredentials($user)->request('PATCH', '/api/loans/' . $loan->getId(), [
             'headers' => ['Content-Type: application/merge-patch+json'],
             'json' => [
                 'returnedAt' => $secondReturnDate->format('Y-m-d H:i:s'),
             ],
         ]);
 
-        // Assert - Note: API Platform may allow updating returnedAt. 
-        // The idempotency is mainly enforced in the web controller return action.
+        // Assert - MUST be the same as first returnedAt, not changed
         $this->assertResponseIsSuccessful();
+        \Zenstruck\Foundry\Persistence\refresh($loan);
+        $this->assertSame(
+            $firstReturnedAt->getTimestamp(),
+            $loan->getReturnedAt()->getTimestamp(),
+            'Second PATCH should NOT change the returnedAt of an already returned loan'
+        );
+    }
+
+    public function test_put_loan_returned_is_idempotent(): void
+    {
+        // Arrange
+        $user = UserFactory::createOne();
+        $collection = CollectionFactory::createOne(['owner' => $user]);
+        $item = ItemFactory::createOne(['collection' => $collection, 'owner' => $user]);
+        $loan = LoanFactory::createOne(['item' => $item, 'lentTo' => 'Someone', 'owner' => $user, 'returnedAt' => null]);
+
+        // Act - First PUT to mark as returned
+        $firstReturnDate = new \DateTimeImmutable('2024-01-15 10:00:00');
+        $this->createClientWithCredentials($user)->request('PUT', '/api/loans/' . $loan->getId(), [
+            'json' => [
+                'lentTo' => 'Someone',
+                'lentAt' => '2024-01-10 00:00:00',
+                'returnedAt' => $firstReturnDate->format('Y-m-d H:i:s'),
+                'item' => '/api/items/' . $item->getId(),
+            ],
+        ]);
+
+        $this->assertResponseIsSuccessful();
+        \Zenstruck\Foundry\Persistence\refresh($loan);
+        $firstReturnedAt = $loan->getReturnedAt();
+        $this->assertNotNull($firstReturnedAt);
+
+        // Act - Second PUT with different returnedAt date
+        $secondReturnDate = new \DateTimeImmutable('2024-01-20 14:00:00');
+        $this->createClientWithCredentials($user)->request('PUT', '/api/loans/' . $loan->getId(), [
+            'json' => [
+                'lentTo' => 'Someone',
+                'lentAt' => '2024-01-10 00:00:00',
+                'returnedAt' => $secondReturnDate->format('Y-m-d H:i:s'),
+                'item' => '/api/items/' . $item->getId(),
+            ],
+        ]);
+
+        // Assert - returnedAt MUST remain unchanged
+        $this->assertResponseIsSuccessful();
+        \Zenstruck\Foundry\Persistence\refresh($loan);
+        $this->assertSame(
+            $firstReturnedAt->getTimestamp(),
+            $loan->getReturnedAt()->getTimestamp(),
+            'Second PUT should NOT change the returnedAt of an already returned loan'
+        );
     }
 
     public function test_cannot_post_duplicate_active_loan(): void
