@@ -51,9 +51,11 @@ class LoanController extends AbstractController
     ): Response {
         $this->denyAccessUnlessFeaturesEnabled(['loans']);
 
-        $loan->setReturnedAt(new \DateTimeImmutable());
-        $managerRegistry->getManager()->flush();
-        $this->addFlash('notice', $translator->trans('message.item_returned', ['item' => $loan->getItem()->getName()]));
+        if ($loan->getReturnedAt() === null) {
+            $loan->setReturnedAt(new \DateTimeImmutable());
+            $managerRegistry->getManager()->flush();
+            $this->addFlash('notice', $translator->trans('message.item_returned', ['item' => $loan->getItem()->getName()]));
+        }
 
         return $this->redirectToRoute('app_loan_index');
     }

@@ -115,5 +115,17 @@
         <target>Value must be a Y-m-d formated string like '2024-06-10'</target>
       </segment>
     </unit>
+    <unit id="loan_quantity_001" name="error.loan.not_enough_quantity">
+      <segment state="translated">
+        <source>Not enough quantity available. Only {{ quantity }} item(s) available for lending.</source>
+        <target>Not enough quantity available. Only {{ quantity }} item(s) available for lending.</target>
+      </segment>
+    </unit>
+    <unit id="item_quantity_001" name="error.item.quantity_too_low">
+      <segment state="translated">
+        <source>Cannot reduce quantity below {{ active_loans }} active loan(s).</source>
+        <target>Cannot reduce quantity below {{ active_loans }} active loan(s).</target>
+      </segment>
+    </unit>
   </file>
 </xliff>
