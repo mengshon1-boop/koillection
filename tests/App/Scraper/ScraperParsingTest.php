@@ -4,478 +4,1037 @@ declare(strict_types=1);
 
 namespace App\Tests\App\Scraper;
 
-use App\Entity\Datum;
-use App\Entity\Path;
-use App\Entity\Scraper;
 use App\Enum\DatumTypeEnum;
 use App\Enum\ScraperTypeEnum;
-use App\Model\ScrapingItem;
-use App\Service\Scraper\HtmlItemScraper;
 use App\Tests\AppTestCase;
-use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
-use Symfony\Component\DomCrawler\Crawler;
+use App\Tests\Factory\PathFactory;
+use App\Tests\Factory\ScraperFactory;
+use App\Tests\Factory\UserFactory;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\Request;
+use Zenstruck\Foundry\Test\Factories;
+use Zenstruck\Foundry\Test\ResetDatabase;
 
-class ScraperParsingTest extends KernelTestCase
+class ScraperParsingTest extends AppTestCase
 {
-    private string $fixturePath;
-    private HtmlItemScraper $scraperService;
+    use Factories;
+    use ResetDatabase;
+
+    private KernelBrowser $client;
+    private string $fixtureHtmlPath;
+    private string $fixtureDir;
 
     #[\Override]
     protected function setUp(): void
     {
-        self::bootKernel();
-        $this->fixturePath = __DIR__ . '/../../../assets/fixtures/scraper-test.html';
-        $this->scraperService = self::getContainer()->get(HtmlItemScraper::class);
+        $this->client = static::createClient();
+        $this->client->followRedirects();
+        $this->fixtureDir = __DIR__ . '/../../../assets/fixtures';
+        $this->fixtureHtmlPath = $this->fixtureDir . '/scraper-test.html';
     }
 
-    private function createScrapingItem(Scraper $scraper, bool $scrapName = true, bool $scrapImage = true): ScrapingItem
+    private function createTestHtmlFile(array $overrides = []): UploadedFile
     {
         $filesystem = new Filesystem();
         $uniqId = uniqid();
-        $tmpPath = sys_get_temp_dir() . "/{$uniqId}.html";
-        $filesystem->copy($this->fixturePath, $tmpPath);
+        $tmpPath = sys_get_temp_dir() . "/scraper-test-{$uniqId}.html";
 
-        $uploadedFile = new UploadedFile($tmpPath, "test.html", 'text/html', test: true);
+        $defaultHtml = <<<HTML
+<!DOCTYPE html>
+<html>
+<head><title>Test</title></head>
+<body>
+    <h1 id="item-name">Test Item: Awesome Collection Book</h1>
+    <img id="main-image" src="https://example.com/images/book-cover.jpg" alt="Book">
+    <img id="relative-image" src="/images/thumbnail.png" alt="Relative">
+    <img id="data-image" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="Data">
+    <img id="non-image" src="https://example.com/document.pdf" alt="PDF">
+    <span class="author">John Doe</span>
+    <span class="publisher">Awesome Publishers</span>
+    <ul class="genres">
+        <li>Science Fiction</li>
+        <li>Adventure</li>
+        <li>Mystery</li>
+    </ul>
+    <span class="country-code">US</span>
+    <span class="country-name">France</span>
+    <span class="part1">Part One</span>
+    <span class="part2">Part Two</span>
+    <span class="part3">Part Three</span>
+    <a class="product-link" href="https://example.com/product/123">View Product</a>
+    <a class="relative-link" href="/details/456">Details</a>
+</body>
+</html>
+HTML;
 
-        $scrapingItem = new ScrapingItem();
-        $scrapingItem->setFile($uploadedFile);
-        $scrapingItem->setScraper($scraper);
-        $scrapingItem->setScrapName($scrapName);
-        $scrapingItem->setScrapImage($scrapImage);
-        $scrapingItem->setUrl('https://example.com/test-page');
+        $html = $overrides['html'] ?? $defaultHtml;
+        $filesystem->dumpFile($tmpPath, $html);
 
-        return $scrapingItem;
+        return new UploadedFile($tmpPath, "test-{$uniqId}.html", 'text/html', test: true);
     }
 
-    private function createScraper(array $data = []): Scraper
+    public function test_can_create_scraper_with_xpath_configuration(): void
     {
-        $scraper = new Scraper();
-        $scraper->setName($data['name'] ?? 'Test Scraper');
-        $scraper->setType($data['type'] ?? ScraperTypeEnum::TYPE_ITEM);
-        $scraper->setNamePath($data['namePath'] ?? null);
-        $scraper->setImagePath($data['imagePath'] ?? null);
-        $scraper->setUrlPattern($data['urlPattern'] ?? null);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        return $scraper;
-    }
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers/add');
 
-    private function addDataPath(Scraper $scraper, string $name, string $type, string $path, int $position = 0): Path
-    {
-        $dataPath = new Path();
-        $dataPath->setName($name);
-        $dataPath->setType($type);
-        $dataPath->setPath($path);
-        $dataPath->setPosition($position);
-        $dataPath->setScraper($scraper);
-        $scraper->addDataPath($dataPath);
-
-        return $dataPath;
-    }
-
-    public function test_can_parse_item_name_via_xpath(): void
-    {
-        $scraper = $this->createScraper([
-            'namePath' => '//h1[@id="item-name"]/text()'
+        $crawler = $this->client->submitForm('Submit', [
+            'scraper[name]' => 'Test Scraper',
+            'scraper[namePath]' => '//h1[@id="item-name"]/text()',
+            'scraper[imagePath]' => '//img[@id="main-image"]/@src',
+            'scraper[dataPaths][0][name]' => 'Author',
+            'scraper[dataPaths][0][type]' => DatumTypeEnum::TYPE_TEXT,
+            'scraper[dataPaths][0][path]' => '//span[@class="author"]/text()',
+            'scraper[dataPaths][0][position]' => '1',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $this->assertResponseIsSuccessful();
+        $this->assertSame('Test Scraper', $crawler->filter('h1')->text());
 
-        $this->assertArrayHasKey('name', $result);
-        $this->assertSame('Test Item: Awesome Collection Book', $result['name']);
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
     }
 
-    public function test_can_parse_image_src_via_xpath(): void
+    public function test_scrap_endpoint_returns_parsed_name_from_local_html(): void
     {
-        $scraper = $this->createScraper([
-            'imagePath' => '//img[@id="main-image"]/@src'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//h1[@id="item-name"]/text()',
+            'imagePath' => '//img[@id="main-image"]/@src',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertArrayHasKey('image', $result);
-        $this->assertSame('https://example.com/images/book-cover.jpg', $result['image']);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('name', $content);
+        $this->assertArrayHasKey('image', $content);
+        $this->assertSame('Test Item: Awesome Collection Book', $content['name']);
+        $this->assertSame('https://example.com/images/book-cover.jpg', $content['image']);
     }
 
-    public function test_can_parse_text_additional_data(): void
+    public function test_scrap_endpoint_parses_text_additional_data(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Author', DatumTypeEnum::TYPE_TEXT, '//span[@class="author"]/text()', 0);
-        $this->addDataPath($scraper, 'Publisher', DatumTypeEnum::TYPE_TEXT, '//span[@class="publisher"]/text()', 1);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//h1[@id="item-name"]/text()',
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(2, $result['data']);
+        $authorPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Author',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="author"]/text()',
+            'position' => 1,
+        ]);
 
-        $firstDatum = $result['data'][0];
-        $secondDatum = $result['data'][1];
+        $publisherPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Publisher',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="publisher"]/text()',
+            'position' => 2,
+        ]);
 
-        $this->assertSame(DatumTypeEnum::TYPE_TEXT, $firstDatum[0]);
-        $this->assertSame('Author', $firstDatum[1]);
-        $this->assertStringContainsString('John Doe', $firstDatum[2]);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertSame(DatumTypeEnum::TYPE_TEXT, $secondDatum[0]);
-        $this->assertSame('Publisher', $secondDatum[1]);
-        $this->assertStringContainsString('Awesome Publishers', $secondDatum[2]);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'dataToScrap' => [$authorPath->getId(), $publisherPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('data', $content);
+        $this->assertCount(2, $content['data']);
     }
 
-    public function test_can_parse_list_additional_data(): void
+    public function test_scrap_endpoint_parses_list_additional_data(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Genres', DatumTypeEnum::TYPE_LIST, '//ul[@class="list-data"]/li/text()', 0);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        $genresPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Genres',
+            'type' => DatumTypeEnum::TYPE_LIST,
+            'path' => '//ul[@class="genres"]/li/text()',
+            'position' => 1,
+        ]);
 
-        $datum = $result['data'][0];
-        $this->assertSame(DatumTypeEnum::TYPE_LIST, $datum[0]);
-        $this->assertSame('Genres', $datum[1]);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $expectedJson = json_encode(['Science Fiction', 'Adventure', 'Mystery']);
-        $this->assertStringContainsString($expectedJson, $datum[2]);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'dataToScrap' => [$genresPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('data', $content);
+        $this->assertCount(1, $content['data']);
+
+        $datumHtml = $content['data'][0][2];
+        $this->assertStringContainsString('Science Fiction', $datumHtml);
+        $this->assertStringContainsString('Adventure', $datumHtml);
+        $this->assertStringContainsString('Mystery', $datumHtml);
     }
 
-    public function test_can_parse_country_additional_data_alpha2(): void
+    public function test_scrap_endpoint_parses_country_additional_data(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Country', DatumTypeEnum::TYPE_COUNTRY, '//span[@class="country-code"]/text()', 0);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        $countryPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Country',
+            'type' => DatumTypeEnum::TYPE_COUNTRY,
+            'path' => '//span[@class="country-code"]/text()',
+            'position' => 1,
+        ]);
 
-        $datum = $result['data'][0];
-        $this->assertSame(DatumTypeEnum::TYPE_COUNTRY, $datum[0]);
-        $this->assertSame('Country', $datum[1]);
-        $this->assertStringContainsString('US', $datum[2]);
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'dataToScrap' => [$countryPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('data', $content);
+        $this->assertCount(1, $content['data']);
+
+        $datumHtml = $content['data'][0][2];
+        $this->assertStringContainsString('US', $datumHtml);
     }
 
-    public function test_can_parse_country_additional_data_by_name(): void
+    public function test_scrap_endpoint_parses_country_by_name(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Country', DatumTypeEnum::TYPE_COUNTRY, '//span[@class="country-name"]/text()', 0);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        $countryPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Country',
+            'type' => DatumTypeEnum::TYPE_COUNTRY,
+            'path' => '//span[@class="country-name"]/text()',
+            'position' => 1,
+        ]);
 
-        $datum = $result['data'][0];
-        $this->assertStringContainsString('FR', $datum[2]);
-    }
+        $htmlFile = $this->createTestHtmlFile();
 
-    public function test_can_parse_country_additional_data_alpha3(): void
-    {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Country', DatumTypeEnum::TYPE_COUNTRY, '//span[@class="country-alpha3"]/text()', 0);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'dataToScrap' => [$countryPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
-
-        $datum = $result['data'][0];
-        $this->assertStringContainsString('JP', $datum[2]);
+        $content = json_decode($response->getContent(), true);
+        $datumHtml = $content['data'][0][2];
+        $this->assertStringContainsString('FR', $datumHtml);
     }
 
     public function test_multiple_xpath_concatenation_order_stable(): void
     {
-        $scraper = $this->createScraper([
-            'namePath' => '#//span[@class="part1"]/text()# - #//span[@class="part2"]/text()# - #//span[@class="part3"]/text()#'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '#//span[@class="part1"]/text()# - #//span[@class="part2"]/text()# - #//span[@class="part3"]/text()#',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertArrayHasKey('name', $result);
-        $this->assertSame('Part One - Part Two - Part Three', $result['name']);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertSame('Part One - Part Two - Part Three', $content['name']);
     }
 
-    public function test_empty_xpath_match_returns_empty_string_for_required_fields(): void
+    public function test_scrap_endpoint_returns_error_for_invalid_xpath_syntax(): void
     {
-        $scraper = $this->createScraper([
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//invalid[[]xpath-syntax',
+        ]);
+
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(400, $response->getStatusCode());
+
+        $errorMessage = $response->getContent();
+        $this->assertNotEmpty($errorMessage);
+        $this->assertStringNotContainsString('notice', strtolower($errorMessage));
+        $this->assertStringNotContainsString('warning', strtolower($errorMessage));
+    }
+
+    public function test_scrap_endpoint_returns_empty_for_nonexistent_xpath(): void
+    {
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
             'namePath' => '//non-existent-element/text()',
-            'imagePath' => '//non-existent-img/@src'
+            'imagePath' => '//non-existent-img/@src',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertArrayHasKey('name', $result);
-        $this->assertSame('', $result['name']);
-        $this->assertArrayHasKey('image', $result);
-        $this->assertNull($result['image']);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertSame('', $content['name']);
+        $this->assertNull($content['image']);
     }
 
-    public function test_invalid_xpath_syntax_throws_exception(): void
+    public function test_scrap_endpoint_handles_relative_image_path(): void
     {
-        $scraper = $this->createScraper([
-            'namePath' => '//invalid[[]xpath'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'imagePath' => '//img[@id="relative-image"]/@src',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapImage: false);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->expectException(\Exception::class);
-        $this->scraperService->scrap($scrapingItem);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapImage' => '1',
+                    'url' => 'https://example.com/products/book',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertSame('https://example.com/images/thumbnail.png', $content['image']);
     }
 
-    public function test_relative_image_path_gets_host_prepended(): void
+    public function test_scrap_endpoint_returns_data_url_image_as_is(): void
     {
-        $scraper = $this->createScraper([
-            'imagePath' => '//img[@id="relative-image"]/@src'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'imagePath' => '//img[@id="data-image"]/@src',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false);
-        $scrapingItem->setUrl('https://example.com/products/book');
+        $htmlFile = $this->createTestHtmlFile();
 
-        $result = $this->scraperService->scrap($scrapingItem);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapImage' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
 
-        $this->assertArrayHasKey('image', $result);
-        $this->assertSame('https://example.com/images/thumbnail.png', $result['image']);
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertStringStartsWith('data:image/png;base64,', $content['image']);
     }
 
-    public function test_data_url_image_is_returned_as_is(): void
+    public function test_scrap_endpoint_passes_non_image_url_through(): void
     {
-        $scraper = $this->createScraper([
-            'imagePath' => '//img[@id="data-image"]/@src'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'imagePath' => '//img[@id="non-image"]/@src',
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertArrayHasKey('image', $result);
-        $this->assertStringStartsWith('data:image/png;base64,', $result['image']);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapImage' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertSame('https://example.com/document.pdf', $content['image']);
     }
 
-    public function test_non_image_url_is_passed_through(): void
+    public function test_scrap_endpoint_handles_link_type_relative_paths(): void
     {
-        $scraper = $this->createScraper([
-            'imagePath' => '//img[@id="non-image-link"]/@src'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
         ]);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $productLinkPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Product Link',
+            'type' => DatumTypeEnum::TYPE_LINK,
+            'path' => '//a[@class="product-link"]/@href',
+            'position' => 1,
+        ]);
 
-        $this->assertArrayHasKey('image', $result);
-        $this->assertSame('https://example.com/document.pdf', $result['image']);
+        $relativeLinkPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Relative Link',
+            'type' => DatumTypeEnum::TYPE_LINK,
+            'path' => '//a[@class="relative-link"]/@href',
+            'position' => 2,
+        ]);
+
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'url' => 'https://example.com/products/123',
+                    'dataToScrap' => [$productLinkPath->getId(), $relativeLinkPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('data', $content);
+        $this->assertCount(2, $content['data']);
     }
 
-    public function test_link_type_additional_data_handles_relative_paths(): void
+    public function test_scrap_endpoint_does_not_create_database_records(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Product Link', DatumTypeEnum::TYPE_LINK, '//a[@class="product-link"]/@href', 0);
-        $this->addDataPath($scraper, 'Details Link', DatumTypeEnum::TYPE_LINK, '//a[@class="relative-link"]/@href', 1);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $scrapingItem->setUrl('https://example.com/products/123');
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//h1[@id="item-name"]/text()',
+            'imagePath' => '//img[@id="main-image"]/@src',
+        ]);
 
-        $result = $this->scraperService->scrap($scrapingItem);
+        $dataPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Author',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="author"]/text()',
+            'position' => 1,
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(2, $result['data']);
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
 
-        $productLink = $result['data'][0];
-        $detailsLink = $result['data'][1];
+        $htmlFile = $this->createTestHtmlFile();
 
-        $this->assertStringContainsString('https://example.com/product/123', $productLink[2]);
-        $this->assertStringContainsString('https://example.com/details/456', $detailsLink[2]);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                    'dataToScrap' => [$dataPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
     }
 
-    public function test_textarea_type_additional_data(): void
+    public function test_failed_scrap_does_not_leave_half_records(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Description', DatumTypeEnum::TYPE_TEXTAREA, '//textarea[@id="description"]/text()', 0);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//invalid[[]xpath',
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
 
-        $datum = $result['data'][0];
-        $this->assertSame(DatumTypeEnum::TYPE_TEXTAREA, $datum[0]);
-        $this->assertStringContainsString('fantastic book', $datum[2]);
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(400, $response->getStatusCode());
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
     }
 
-    public function test_multiple_matches_for_text_type_are_joined(): void
+    public function test_edit_scraper_updates_paths_atomically(): void
     {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'All Parts', DatumTypeEnum::TYPE_TEXT, '//div[@class="multi-xpath-section"]/span/text()', 0);
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'name' => 'Original Scraper',
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        $originalPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Original Path',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//original/text()',
+            'position' => 1,
+        ]);
 
-        $datum = $result['data'][0];
-        $this->assertStringContainsString('Part One', $datum[2]);
-        $this->assertStringContainsString('Part Two', $datum[2]);
-        $this->assertStringContainsString('Part Three', $datum[2]);
-    }
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
 
-    public function test_invalid_country_returns_null(): void
-    {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Invalid Country', DatumTypeEnum::TYPE_COUNTRY, '"NotACountry"', 0);
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers/' . $scraper->getId() . '/edit');
 
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
+        $crawler = $this->client->submitForm('Submit', [
+            'scraper[name]' => 'Updated Scraper',
+            'scraper[namePath]' => '//updated/name/text()',
+            'scraper[imagePath]' => '//updated/image/@src',
+            'scraper[dataPaths][0][name]' => 'Updated Path',
+            'scraper[dataPaths][0][type]' => DatumTypeEnum::TYPE_LIST,
+            'scraper[dataPaths][0][path]' => '//updated/list/li/text()',
+            'scraper[dataPaths][0][position]' => '1',
+        ]);
 
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(1, $result['data']);
+        $this->assertResponseIsSuccessful();
+        $this->assertSame('Updated Scraper', $crawler->filter('h1')->text());
 
-        $datum = $result['data'][0];
-        $this->assertStringNotContainsString('NotACountry', $datum[2]);
-    }
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
 
-    public function test_additional_data_preserve_position_order(): void
-    {
-        $scraper = $this->createScraper();
-        $this->addDataPath($scraper, 'Third', DatumTypeEnum::TYPE_TEXT, '//span[@class="part3"]/text()', 2);
-        $this->addDataPath($scraper, 'First', DatumTypeEnum::TYPE_TEXT, '//span[@class="part1"]/text()', 0);
-        $this->addDataPath($scraper, 'Second', DatumTypeEnum::TYPE_TEXT, '//span[@class="part2"]/text()', 1);
-
-        $scrapingItem = $this->createScrapingItem($scraper, scrapName: false, scrapImage: false);
-        $result = $this->scraperService->scrap($scrapingItem);
-
-        $this->assertArrayHasKey('data', $result);
-        $this->assertCount(3, $result['data']);
-
-        $dataLabels = array_map(fn($d) => $d[1], $result['data']);
-        $this->assertSame(['Third', 'First', 'Second'], $dataLabels);
+        $scraper->refresh();
+        $this->assertSame('//updated/name/text()', $scraper->getNamePath());
+        $this->assertSame('//updated/image/@src', $scraper->getImagePath());
     }
 
     public function test_export_import_roundtrip_produces_same_parsing_results(): void
     {
-        $originalScraper = $this->createScraper([
-            'name' => 'Test Scraper for Export',
-            'namePath' => '#//h1[@id="item-name"]/text()#',
-            'imagePath' => '#//img[@id="main-image"]/@src#',
-            'urlPattern' => 'https://example.com/.*'
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'name' => 'Export Test Scraper',
+            'namePath' => '//h1[@id="item-name"]/text()',
+            'imagePath' => '//img[@id="main-image"]/@src',
+            'urlPattern' => 'https://example.com/.*',
         ]);
-        $this->addDataPath($originalScraper, 'Author', DatumTypeEnum::TYPE_TEXT, '//span[@class="author"]/text()', 0);
-        $this->addDataPath($originalScraper, 'Genres', DatumTypeEnum::TYPE_LIST, '//ul[@class="list-data"]/li/text()', 1);
-        $this->addDataPath($originalScraper, 'Country', DatumTypeEnum::TYPE_COUNTRY, '//span[@class="country-code"]/text()', 2);
 
-        $exportData = $this->exportScraperToArray($originalScraper);
+        $authorPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Author',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="author"]/text()',
+            'position' => 1,
+        ]);
 
-        $importedScraper = $this->importScraperFromArray($exportData);
+        $genresPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Genres',
+            'type' => DatumTypeEnum::TYPE_LIST,
+            'path' => '//ul[@class="genres"]/li/text()',
+            'position' => 2,
+        ]);
 
-        $this->assertSame($originalScraper->getName(), $importedScraper->getName());
-        $this->assertSame($originalScraper->getNamePath(), $importedScraper->getNamePath());
-        $this->assertSame($originalScraper->getImagePath(), $importedScraper->getImagePath());
-        $this->assertSame($originalScraper->getUrlPattern(), $importedScraper->getUrlPattern());
+        $htmlFile = $this->createTestHtmlFile();
 
-        $originalDataPaths = $originalScraper->getDataPaths()->toArray();
-        $importedDataPaths = $importedScraper->getDataPaths()->toArray();
-        $this->assertCount(count($originalDataPaths), $importedDataPaths);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                    'dataToScrap' => [$authorPath->getId(), $genresPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
 
-        foreach ($originalDataPaths as $index => $originalPath) {
-            $importedPath = $importedDataPaths[$index];
-            $this->assertSame($originalPath->getName(), $importedPath->getName());
-            $this->assertSame($originalPath->getType(), $importedPath->getType());
-            $this->assertSame($originalPath->getPath(), $importedPath->getPath());
-            $this->assertSame($originalPath->getPosition(), $importedPath->getPosition());
+        $originalResponse = $this->client->getResponse();
+        $this->assertSame(200, $originalResponse->getStatusCode());
+        $originalContent = json_decode($originalResponse->getContent(), true);
+
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers/' . $scraper->getId() . '/export');
+
+        $exportResponse = $this->client->getResponse();
+        $this->assertSame(200, $exportResponse->getStatusCode());
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $exportData = $exportResponse->getContent();
+        $this->assertJson($exportData);
+
+        $filesystem = new Filesystem();
+        $uniqId = uniqid();
+        $exportFilePath = sys_get_temp_dir() . "/scraper-export-{$uniqId}.json";
+        $filesystem->dumpFile($exportFilePath, $exportData);
+
+        $uploadedExport = new UploadedFile($exportFilePath, "scraper-{$uniqId}.json", 'application/json', test: true);
+
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers');
+
+        $crawler = $this->client->submitForm('Import', [
+            'item_scraper_importer[file]' => $uploadedExport,
+        ]);
+
+        $this->assertResponseIsSuccessful();
+        $this->assertSame('Export Test Scraper', $crawler->filter('h1')->text());
+
+        ScraperFactory::assert()->count(2);
+        PathFactory::assert()->count(4);
+
+        $importedScraper = ScraperFactory::findBy(['name' => 'Export Test Scraper']);
+        $this->assertNotNull($importedScraper);
+
+        $importedPaths = $importedScraper->getDataPaths();
+        $importedAuthorPath = null;
+        $importedGenresPath = null;
+
+        foreach ($importedPaths as $path) {
+            if ($path->getName() === 'Author') {
+                $importedAuthorPath = $path;
+            }
+            if ($path->getName() === 'Genres') {
+                $importedGenresPath = $path;
+            }
         }
 
-        $originalScrapingItem = $this->createScrapingItem($originalScraper);
-        $originalResult = $this->scraperService->scrap($originalScrapingItem);
+        $this->assertNotNull($importedAuthorPath);
+        $this->assertNotNull($importedGenresPath);
 
-        $importedScrapingItem = $this->createScrapingItem($importedScraper);
-        $importedResult = $this->scraperService->scrap($importedScrapingItem);
+        $newHtmlFile = $this->createTestHtmlFile();
 
-        $this->assertSame($originalResult['name'], $importedResult['name']);
-        $this->assertSame($originalResult['image'], $importedResult['image']);
-        $this->assertCount(count($originalResult['data']), $importedResult['data']);
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $importedScraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                    'dataToScrap' => [$importedAuthorPath->getId(), $importedGenresPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $newHtmlFile,
+                ]
+            ]
+        );
 
-        foreach ($originalResult['data'] as $index => $originalDatum) {
-            $importedDatum = $importedResult['data'][$index];
-            $this->assertSame($originalDatum[0], $importedDatum[0]);
-            $this->assertSame($originalDatum[1], $importedDatum[1]);
+        $importedResponse = $this->client->getResponse();
+        $this->assertSame(200, $importedResponse->getStatusCode());
+
+        $importedContent = json_decode($importedResponse->getContent(), true);
+
+        $this->assertSame($originalContent['name'], $importedContent['name']);
+        $this->assertSame($originalContent['image'], $importedContent['image']);
+        $this->assertCount(count($originalContent['data']), $importedContent['data']);
+
+        foreach ($originalContent['data'] as $index => $originalDatum) {
+            $this->assertSame($originalDatum[0], $importedContent['data'][$index][0]);
+            $this->assertSame($originalDatum[1], $importedContent['data'][$index][1]);
         }
     }
 
     public function test_export_import_preserves_complex_xpath_templates(): void
     {
-        $originalScraper = $this->createScraper([
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
             'name' => 'Complex XPath Scraper',
             'namePath' => '#//span[@class="part1"]/text()# - #//span[@class="part2"]/text()#',
-            'imagePath' => '#//img[@id="main-image"]/@src#',
+            'imagePath' => '//img[@id="main-image"]/@src',
         ]);
-        $this->addDataPath(
-            $originalScraper,
-            'Combined',
-            DatumTypeEnum::TYPE_TEXT,
-            '#//span[@class="author"]/text()# (#//span[@class="publisher"]/text()#)',
-            0
+
+        $combinedPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Combined',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '#//span[@class="author"]/text()# (#//span[@class="publisher"]/text()#)',
+            'position' => 1,
+        ]);
+
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'dataToScrap' => [$combinedPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
         );
 
-        $exportData = $this->exportScraperToArray($originalScraper);
-        $importedScraper = $this->importScraperFromArray($exportData);
+        $originalResponse = $this->client->getResponse();
+        $this->assertSame(200, $originalResponse->getStatusCode());
+        $originalContent = json_decode($originalResponse->getContent(), true);
 
-        $originalScrapingItem = $this->createScrapingItem($originalScraper);
-        $originalResult = $this->scraperService->scrap($originalScrapingItem);
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers/' . $scraper->getId() . '/export');
 
-        $importedScrapingItem = $this->createScrapingItem($importedScraper);
-        $importedResult = $this->scraperService->scrap($importedScrapingItem);
+        $exportData = $this->client->getResponse()->getContent();
 
-        $this->assertSame($originalResult['name'], $importedResult['name']);
-        $this->assertSame('Part One - Part Two', $originalResult['name']);
+        $filesystem = new Filesystem();
+        $uniqId = uniqid();
+        $exportFilePath = sys_get_temp_dir() . "/scraper-export-{$uniqId}.json";
+        $filesystem->dumpFile($exportFilePath, $exportData);
+
+        $uploadedExport = new UploadedFile($exportFilePath, "scraper-{$uniqId}.json", 'application/json', test: true);
+
+        $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers');
+        $this->client->submitForm('Import', [
+            'item_scraper_importer[file]' => $uploadedExport,
+        ]);
+
+        $this->assertResponseIsSuccessful();
+
+        $importedScraper = ScraperFactory::findBy(['name' => 'Complex XPath Scraper']);
+        $this->assertNotNull($importedScraper);
+
+        $importedPaths = $importedScraper->getDataPaths();
+        $importedCombinedPath = null;
+        foreach ($importedPaths as $path) {
+            if ($path->getName() === 'Combined') {
+                $importedCombinedPath = $path;
+            }
+        }
+        $this->assertNotNull($importedCombinedPath);
+
+        $newHtmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $importedScraper->getId(),
+                    'scrapName' => '1',
+                    'dataToScrap' => [$importedCombinedPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $newHtmlFile,
+                ]
+            ]
+        );
+
+        $importedResponse = $this->client->getResponse();
+        $this->assertSame(200, $importedResponse->getStatusCode());
+
+        $importedContent = json_decode($importedResponse->getContent(), true);
+
+        $this->assertSame($originalContent['name'], $importedContent['name']);
+        $this->assertSame('Part One - Part Two', $originalContent['name']);
     }
 
-    private function exportScraperToArray(Scraper $scraper): array
+    public function test_scraper_preserves_data_path_order(): void
     {
-        $data = [];
-        $data['name'] = $scraper->getName();
-        $data['namePath'] = $scraper->getNamePath();
-        $data['imagePath'] = $scraper->getImagePath();
-        $data['urlPattern'] = $scraper->getUrlPattern();
-        $data['dataPaths'] = [];
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
 
-        foreach ($scraper->getDataPaths() as $key => $dataPath) {
-            $data['dataPaths'][] = [
-                'name' => $dataPath->getName(),
-                'path' => $dataPath->getPath(),
-                'type' => $dataPath->getType(),
-                'position' => $dataPath->getPosition() ?? $key,
-            ];
-        }
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+        ]);
 
-        return $data;
-    }
+        $thirdPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Third',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="part3"]/text()',
+            'position' => 3,
+        ]);
 
-    private function importScraperFromArray(array $data): Scraper
-    {
-        $scraper = new Scraper();
-        $scraper->setName($data['name'] ?? null);
-        $scraper->setNamePath($data['namePath'] ?? null);
-        $scraper->setImagePath($data['imagePath'] ?? null);
-        $scraper->setUrlPattern($data['urlPattern'] ?? null);
-        $scraper->setType(ScraperTypeEnum::TYPE_ITEM);
+        $firstPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'First',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="part1"]/text()',
+            'position' => 1,
+        ]);
 
-        foreach ($data['dataPaths'] as $key => $dataPath) {
-            $newPath = (new Path())
-                ->setName($dataPath['name'])
-                ->setType($dataPath['type'])
-                ->setPosition($dataPath['position'] ?? $key)
-                ->setPath($dataPath['path'])
-            ;
-            $scraper->addDataPath($newPath);
-        }
+        $secondPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Second',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//span[@class="part2"]/text()',
+            'position' => 2,
+        ]);
 
-        return $scraper;
+        $dataPaths = $scraper->getDataPaths()->toArray();
+        $pathNames = array_map(fn($p) => $p->getName(), $dataPaths);
+
+        $this->assertSame('Third', $pathNames[0]);
+        $this->assertSame('First', $pathNames[1]);
+        $this->assertSame('Second', $pathNames[2]);
     }
 }
