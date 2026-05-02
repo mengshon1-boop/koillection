@@ -386,6 +386,9 @@ HTML;
             'namePath' => '//invalid[[]xpath-syntax',
         ]);
 
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+
         $htmlFile = $this->createTestHtmlFile();
 
         $this->client->request(
@@ -411,6 +414,105 @@ HTML;
         $this->assertNotEmpty($errorMessage);
         $this->assertStringNotContainsString('notice', strtolower($errorMessage));
         $this->assertStringNotContainsString('warning', strtolower($errorMessage));
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+    }
+
+    public function test_scrap_with_empty_name_path_does_not_create_records(): void
+    {
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//non-existent-element/text()',
+            'imagePath' => '//img[@id="main-image"]/@src',
+        ]);
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'scrapImage' => '1',
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(200, $response->getStatusCode());
+
+        $content = json_decode($response->getContent(), true);
+        $this->assertSame('', $content['name']);
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+    }
+
+    public function test_invalid_xpath_in_additional_data_returns_error(): void
+    {
+        $user = UserFactory::createOne();
+        $this->client->loginUser($user);
+
+        $scraper = ScraperFactory::createOne([
+            'type' => ScraperTypeEnum::TYPE_ITEM,
+            'owner' => $user,
+            'namePath' => '//h1[@id="item-name"]/text()',
+        ]);
+
+        $invalidPath = PathFactory::createOne([
+            'scraper' => $scraper,
+            'owner' => $user,
+            'name' => 'Invalid XPath',
+            'type' => DatumTypeEnum::TYPE_TEXT,
+            'path' => '//invalid[[]xpath',
+            'position' => 1,
+        ]);
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
+
+        $htmlFile = $this->createTestHtmlFile();
+
+        $this->client->request(
+            Request::METHOD_POST,
+            '/scrapers/item-scrapers/scrap',
+            [
+                'scraping_item' => [
+                    'scraper' => $scraper->getId(),
+                    'scrapName' => '1',
+                    'dataToScrap' => [$invalidPath->getId()],
+                ]
+            ],
+            [
+                'scraping_item' => [
+                    'file' => $htmlFile,
+                ]
+            ]
+        );
+
+        $response = $this->client->getResponse();
+        $this->assertSame(400, $response->getStatusCode());
+
+        $errorMessage = $response->getContent();
+        $this->assertNotEmpty($errorMessage);
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(1);
     }
 
     public function test_scrap_endpoint_returns_empty_for_nonexistent_xpath(): void
@@ -489,7 +591,7 @@ HTML;
         $this->assertSame('https://example.com/images/thumbnail.png', $content['image']);
     }
 
-    public function test_scrap_endpoint_returns_data_url_image_as_is(): void
+    public function test_scrap_endpoint_should_return_error_for_data_image_url(): void
     {
         $user = UserFactory::createOne();
         $this->client->loginUser($user);
@@ -500,6 +602,9 @@ HTML;
             'imagePath' => '//img[@id="data-image"]/@src',
         ]);
 
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+
         $htmlFile = $this->createTestHtmlFile();
 
         $this->client->request(
@@ -519,13 +624,23 @@ HTML;
         );
 
         $response = $this->client->getResponse();
-        $this->assertSame(200, $response->getStatusCode());
 
-        $content = json_decode($response->getContent(), true);
-        $this->assertStringStartsWith('data:image/png;base64,', $content['image']);
+        if ($response->getStatusCode() === 400) {
+            $errorMessage = $response->getContent();
+            $this->assertNotEmpty($errorMessage);
+            $this->assertStringContainsStringIgnoringCase('image', $errorMessage);
+        } else {
+            $content = json_decode($response->getContent(), true);
+            if (isset($content['image']) && str_starts_with($content['image'], 'data:image')) {
+                $this->fail('data:image URL should return error, not be passed through. Current behavior: image=' . $content['image']);
+            }
+        }
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
     }
 
-    public function test_scrap_endpoint_passes_non_image_url_through(): void
+    public function test_scrap_endpoint_should_return_error_for_non_image_url(): void
     {
         $user = UserFactory::createOne();
         $this->client->loginUser($user);
@@ -536,6 +651,9 @@ HTML;
             'imagePath' => '//img[@id="non-image"]/@src',
         ]);
 
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
+
         $htmlFile = $this->createTestHtmlFile();
 
         $this->client->request(
@@ -555,10 +673,20 @@ HTML;
         );
 
         $response = $this->client->getResponse();
-        $this->assertSame(200, $response->getStatusCode());
 
-        $content = json_decode($response->getContent(), true);
-        $this->assertSame('https://example.com/document.pdf', $content['image']);
+        if ($response->getStatusCode() === 400) {
+            $errorMessage = $response->getContent();
+            $this->assertNotEmpty($errorMessage);
+            $this->assertStringContainsStringIgnoringCase('image', $errorMessage);
+        } else {
+            $content = json_decode($response->getContent(), true);
+            if (isset($content['image']) && str_ends_with($content['image'], '.pdf')) {
+                $this->fail('Non-image URL (.pdf) should return error, not be passed through. Current behavior: image=' . $content['image']);
+            }
+        }
+
+        ScraperFactory::assert()->count(1);
+        PathFactory::assert()->count(0);
     }
 
     public function test_scrap_endpoint_handles_link_type_relative_paths(): void
@@ -784,7 +912,29 @@ HTML;
             'position' => 2,
         ]);
 
-        $htmlFile = $this->createTestHtmlFile();
+        $filesystem = new Filesystem();
+        $uniqId = uniqid();
+        $htmlContent = <<<HTML
+<!DOCTYPE html>
+<html>
+<head><title>Test</title></head>
+<body>
+    <h1 id="item-name">Test Item: Awesome Collection Book</h1>
+    <img id="main-image" src="https://example.com/images/book-cover.jpg" alt="Book">
+    <span class="author">John Doe</span>
+    <ul class="genres">
+        <li>Science Fiction</li>
+        <li>Adventure</li>
+        <li>Mystery</li>
+    </ul>
+</body>
+</html>
+HTML;
+
+        $htmlFilePath = sys_get_temp_dir() . "/scraper-test-{$uniqId}.html";
+        $filesystem->dumpFile($htmlFilePath, $htmlContent);
+
+        $originalHtmlFile = new UploadedFile($htmlFilePath, "test-{$uniqId}.html", 'text/html', test: true);
 
         $this->client->request(
             Request::METHOD_POST,
@@ -799,7 +949,7 @@ HTML;
             ],
             [
                 'scraping_item' => [
-                    'file' => $htmlFile,
+                    'file' => $originalHtmlFile,
                 ]
             ]
         );
@@ -817,12 +967,11 @@ HTML;
         $exportData = $exportResponse->getContent();
         $this->assertJson($exportData);
 
-        $filesystem = new Filesystem();
-        $uniqId = uniqid();
-        $exportFilePath = sys_get_temp_dir() . "/scraper-export-{$uniqId}.json";
+        $exportUniqId = uniqid();
+        $exportFilePath = sys_get_temp_dir() . "/scraper-export-{$exportUniqId}.json";
         $filesystem->dumpFile($exportFilePath, $exportData);
 
-        $uploadedExport = new UploadedFile($exportFilePath, "scraper-{$uniqId}.json", 'application/json', test: true);
+        $uploadedExport = new UploadedFile($exportFilePath, "scraper-{$exportUniqId}.json", 'application/json', test: true);
 
         $this->client->request(Request::METHOD_GET, '/scrapers/item-scrapers');
 
@@ -855,7 +1004,7 @@ HTML;
         $this->assertNotNull($importedAuthorPath);
         $this->assertNotNull($importedGenresPath);
 
-        $newHtmlFile = $this->createTestHtmlFile();
+        $newHtmlFile = new UploadedFile($htmlFilePath, "test-{$uniqId}.html", 'text/html', test: true);
 
         $this->client->request(
             Request::METHOD_POST,
@@ -882,11 +1031,13 @@ HTML;
 
         $this->assertSame($originalContent['name'], $importedContent['name']);
         $this->assertSame($originalContent['image'], $importedContent['image']);
+        $this->assertSame($originalContent['scrapedUrl'], $importedContent['scrapedUrl']);
         $this->assertCount(count($originalContent['data']), $importedContent['data']);
 
         foreach ($originalContent['data'] as $index => $originalDatum) {
-            $this->assertSame($originalDatum[0], $importedContent['data'][$index][0]);
-            $this->assertSame($originalDatum[1], $importedContent['data'][$index][1]);
+            $this->assertSame($originalDatum[0], $importedContent['data'][$index][0], "Type mismatch at index {$index}");
+            $this->assertSame($originalDatum[1], $importedContent['data'][$index][1], "Label mismatch at index {$index}");
+            $this->assertSame($originalDatum[2], $importedContent['data'][$index][2], "HTML content mismatch at index {$index}");
         }
     }
 
