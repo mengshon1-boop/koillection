@@ -41,10 +41,11 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
      * 真实流程：
      * 1. GET /items/add?collection=xxx (Controller 根据 collection 的 itemsDefaultTemplate 自动生成 data)
      * 2. 验证页面上有正确的 .datum 元素
-     * 3. 提交表单，填写用户值
+     * 3. 提交表单，填写用户值（包括上传真实的图片和文件）
      * 4. 验证 data 按正确的顺序和类型保存
+     * 5. 验证上传的文件确实保存，路径正确，页面能显示
      */
-    public function test_create_item_with_collection_default_template_auto_generates_fields(): void
+    public function test_create_item_with_collection_default_template_auto_generates_fields_with_file_upload(): void
     {
         // Arrange: 创建用户、template（带各种类型的 fields）、collection
         $user = UserFactory::createOne();
@@ -88,14 +89,16 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         $this->assertResponseIsSuccessful();
         $this->assertCount(6, $crawler->filter('.datum'), 'GET request should auto-generate 6 datum fields from template');
 
-        // 验证表单中的 data 字段顺序和类型（通过表单 input 的 name 属性）
+        // 验证表单中的 data 字段顺序和类型
         $form = $crawler->selectButton('Submit')->form();
-
-        // 验证表单中有 item[data][0] 到 item[data][5] 的字段
         $this->assertArrayHasKey('item[data][0][type]', $form->getValues(), 'Form should have data[0][type]');
         $this->assertArrayHasKey('item[data][5][type]', $form->getValues(), 'Form should have data[5][type]');
 
-        // Act 2: 提交表单，填写用户值
+        // 创建测试文件（用于上传）
+        $testImageFile = $this->createFile('png');
+        $testTextFile = $this->createFile('txt');
+
+        // Act 2: 提交表单，填写用户值（包括上传文件）
         $this->client->submit($form, [
             'item[name]' => 'Frieren: Beyond Journey\'s End Vol.1',
             'item[collection]' => $collection->getId(),
@@ -129,6 +132,9 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
             'item[data][5][label]' => 'Attachment',
             'item[data][5][position]' => 6,
             'item[data][5][visibility]' => VisibilityEnum::VISIBILITY_PUBLIC,
+        ], [
+            'item[data][4][fileImage]' => $testImageFile,
+            'item[data][5][fileFile]' => $testTextFile,
         ]);
 
         // Assert 2: 验证 item 被成功创建
@@ -166,6 +172,20 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         $this->assertSame('2022-03-03', $data[2]->getValue());
         $this->assertSame('JP', $data[3]->getValue());
 
+        // 验证上传的文件确实保存了
+        $imageDatum = $data[4];
+        $fileDatum = $data[5];
+
+        // 验证 image 字段有正确的路径
+        $this->assertNotNull($imageDatum->getImage(), 'Image datum should have image path');
+        $this->assertNotEmpty($imageDatum->getImage(), 'Image path should not be empty');
+        $this->assertFileExists($imageDatum->getImage(), 'Image file should exist on disk');
+
+        // 验证 file 字段有正确的路径
+        $this->assertNotNull($fileDatum->getFile(), 'File datum should have file path');
+        $this->assertNotEmpty($fileDatum->getFile(), 'File path should not be empty');
+        $this->assertFileExists($fileDatum->getFile(), 'File should exist on disk');
+
         // 验证 position 值
         $this->assertSame(1, $data[0]->getPosition());
         $this->assertSame(2, $data[1]->getPosition());
@@ -177,9 +197,18 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         // 通过页面验证数据正确显示
         $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId());
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('Frieren: Beyond Journey\'s End', $crawler->filter('body')->text());
-        $this->assertStringContainsString('200', $crawler->filter('body')->text());
-        $this->assertStringContainsString('JP', $crawler->filter('body')->text());
+
+        // 验证文本字段显示
+        $bodyText = $crawler->filter('body')->text();
+        $this->assertStringContainsString('Frieren: Beyond Journey\'s End', $bodyText);
+        $this->assertStringContainsString('200', $bodyText);
+        $this->assertStringContainsString('JP', $bodyText);
+
+        // 验证 image 字段有 img 标签
+        $this->assertCount(1, $crawler->filter('.datum[data-type="image"] img'), 'Image field should have an img tag');
+
+        // 验证 file 字段有链接或显示
+        $this->assertCount(1, $crawler->filter('.datum[data-type="file"]'), 'File field should exist');
     }
 
     /**
@@ -203,7 +232,7 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
             'owner' => $user,
         ]);
 
-        $field1 = FieldFactory::createOne([
+        FieldFactory::createOne([
             'name' => 'Original Title',
             'type' => DatumTypeEnum::TYPE_TEXT,
             'position' => 1,
@@ -211,7 +240,7 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
             'owner' => $user,
         ]);
 
-        $field2 = FieldFactory::createOne([
+        FieldFactory::createOne([
             'name' => 'Original Author',
             'type' => DatumTypeEnum::TYPE_TEXT,
             'position' => 2,
@@ -273,15 +302,12 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         $form = $crawler->selectButton('Submit')->form();
         $this->client->submit($form, [
             'template[name]' => 'Modified Template Name',
-            // 修改第一个 field 的名称
             'template[fields][0][name]' => 'MODIFIED Title Name',
             'template[fields][0][type]' => DatumTypeEnum::TYPE_TEXT,
             'template[fields][0][position]' => 1,
-            // 修改第二个 field 的名称
             'template[fields][1][name]' => 'MODIFIED Author Name',
             'template[fields][1][type]' => DatumTypeEnum::TYPE_TEXTAREA,
             'template[fields][1][position]' => 2,
-            // 添加一个新 field
             'template[fields][2][name]' => 'NEW Field',
             'template[fields][2][type]' => DatumTypeEnum::TYPE_NUMBER,
             'template[fields][2][position]' => 3,
@@ -329,10 +355,11 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         // 通过页面验证旧数据仍然存在
         $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId());
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('This is very important data - DO NOT MODIFY', $crawler->filter('body')->text());
-        $this->assertStringContainsString('John Doe - Also important', $crawler->filter('body')->text());
-        $this->assertStringContainsString('Original Title', $crawler->filter('body')->text());
-        $this->assertStringContainsString('Original Author', $crawler->filter('body')->text());
+        $bodyText = $crawler->filter('body')->text();
+        $this->assertStringContainsString('This is very important data - DO NOT MODIFY', $bodyText);
+        $this->assertStringContainsString('John Doe - Also important', $bodyText);
+        $this->assertStringContainsString('Original Title', $bodyText);
+        $this->assertStringContainsString('Original Author', $bodyText);
     }
 
     /**
@@ -364,7 +391,7 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
             'owner' => $user,
         ]);
 
-        $fieldToDelete = FieldFactory::createOne([
+        FieldFactory::createOne([
             'name' => 'Field B - Will Be Deleted From Template',
             'type' => DatumTypeEnum::TYPE_TEXT,
             'position' => 2,
@@ -434,19 +461,15 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         $this->assertResponseIsSuccessful();
 
         // 提交表单时只保留 field A 和 field C，不包含 field B
-        // 这模拟了用户在表单中删除了一个 field 的行为
         $form = $crawler->selectButton('Submit')->form();
         $this->client->submit($form, [
             'template[name]' => 'Template with 2 fields',
-            // 只保留 field A（原来的 index 0）
             'template[fields][0][name]' => 'Field A - Keep',
             'template[fields][0][type]' => DatumTypeEnum::TYPE_TEXT,
             'template[fields][0][position]' => 1,
-            // 只保留 field C（原来的 index 2，现在变成 index 1）
             'template[fields][1][name]' => 'Field C - Keep',
             'template[fields][1][type]' => DatumTypeEnum::TYPE_NUMBER,
             'template[fields][1][position]' => 2,
-            // 注意：不提交 field B 的数据，模拟删除
         ]);
 
         // Assert: 验证 template 现在只有 2 个 fields
@@ -479,12 +502,13 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         // 通过页面验证所有数据仍然存在
         $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item->getId());
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('Field A - Keep', $crawler->filter('body')->text());
-        $this->assertStringContainsString('Value A - Keep this', $crawler->filter('body')->text());
-        $this->assertStringContainsString('Field B - Will Be Deleted From Template', $crawler->filter('body')->text());
-        $this->assertStringContainsString('CRITICAL: This value MUST NOT be deleted!', $crawler->filter('body')->text());
-        $this->assertStringContainsString('Field C - Keep', $crawler->filter('body')->text());
-        $this->assertStringContainsString('999', $crawler->filter('body')->text());
+        $bodyText = $crawler->filter('body')->text();
+        $this->assertStringContainsString('Field A - Keep', $bodyText);
+        $this->assertStringContainsString('Value A - Keep this', $bodyText);
+        $this->assertStringContainsString('Field B - Will Be Deleted From Template', $bodyText);
+        $this->assertStringContainsString('CRITICAL: This value MUST NOT be deleted!', $bodyText);
+        $this->assertStringContainsString('Field C - Keep', $bodyText);
+        $this->assertStringContainsString('999', $bodyText);
     }
 
     /**
@@ -637,15 +661,17 @@ class ItemTemplateDataConsistencyTest extends AppTestCase
         // 通过页面验证数据隔离
         $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item1->getId());
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('MODIFIED Alpha Value 1', $crawler->filter('body')->text());
-        $this->assertStringContainsString('9999', $crawler->filter('body')->text());
+        $bodyText1 = $crawler->filter('body')->text();
+        $this->assertStringContainsString('MODIFIED Alpha Value 1', $bodyText1);
+        $this->assertStringContainsString('9999', $bodyText1);
 
         $crawler = $this->client->request(Request::METHOD_GET, '/items/' . $item2->getId());
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('Beta Value 1', $crawler->filter('body')->text());
-        $this->assertStringContainsString('200', $crawler->filter('body')->text());
-        $this->assertStringNotContainsString('MODIFIED', $crawler->filter('body')->text());
-        $this->assertStringNotContainsString('9999', $crawler->filter('body')->text());
+        $bodyText2 = $crawler->filter('body')->text();
+        $this->assertStringContainsString('Beta Value 1', $bodyText2);
+        $this->assertStringContainsString('200', $bodyText2);
+        $this->assertStringNotContainsString('MODIFIED', $bodyText2);
+        $this->assertStringNotContainsString('9999', $bodyText2);
     }
 
     /**
